@@ -172,8 +172,7 @@ Chỉnh: 0034 §2; 0059 §12; 0062 §5; 0041 (d).
 
 ## Xác nhận
 
-- Lúc quyết chưa hiện thực. Kiểm tĩnh: `make check` của `svp-infra` (test mock của module `ci-plan-role`: trust một `sub`, `aud`, phiên, Deny,
-  Allow; `ci-plan-test`, test Infracost với lệnh giả; zizmor); `make github-check`.
+- Kiểm tĩnh: `make check` của `svp-infra` (test mock `ci-plan-role`, `ci-plan-test`, test Infracost lệnh giả, zizmor); `make github-check`.
 - Buổi cloud: apply **Role plan**, đặt secret, bật **Biến bật plan**; một PR thật cho comment tóm tắt đã che và comment Infracost; plan của
   `aws/accounts/stg` qua refresh với Deny (không `AccessDenied`); một lượt **Buổi mở** dài hơn 5 phút không `ExpiredToken` (§3); push mới khi
   lượt đang chờ duyệt thì lượt cũ bị huỷ (tài liệu không nói rõ lượt chờ duyệt [N6]).
@@ -198,3 +197,4 @@ Phụ lục: [`appendix/0076-terraform-plan-infracost-pr.md`](appendix/0076-terr
 ### Chỉnh bởi
 
 - §10: [0078](0078-paid-features-lean-defaults.md): `aws/accounts/<env>` có project `session_open=true` chỉ khi env có cờ `session`.
+- §7: [0088](0088-ci-plan-empty-state.md): `aws/envs/<env>` plan cả khi state rỗng, trừ env có cờ `managed_grafana` `session`.
