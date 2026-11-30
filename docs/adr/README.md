@@ -177,6 +177,7 @@ Phụ lục: [`appendix/NNNN-<slug>.md`](appendix/NNNN-<slug>.md) (chỉ khi có
 | [0085](0085-session-orchestrator.md) | Buổi AWS chạy bằng `session.sh up\|check\|down`: gọi đúng script bước có sẵn theo bảng Thứ tự, dừng hỏi `yes` sau mỗi plan, chạy tiếp từ mốc của timeline; script bước giữ nhỏ, bản đồ ở `docs/reference/scripts.md` của `svp-infra` | Chấp nhận |
 | [0086](0086-amp-rule-interval-prd.md) | prd chạy luật trên AMP mỗi 30 s như stg (overlay `envs/prd/svp-observability.yaml` của `svp-gitops`), không chờ quota 15 s; `quota_table` của `preflight.sh` cho prd `max 30`; chỉnh phần prd của [0080](0080-amp-rule-interval-stg.md) | Chấp nhận |
 | [0087](0087-kms-key-consolidation.md) | CMK chỉ ở chỗ cần khả năng mà key của AWS không có (key policy riêng, chéo account, SNS mà dịch vụ publish, DNSSEC, state, backup): ECR `AES256`, AMP và log group ứng dụng key AWS sở hữu, EBS `aws/ebs`; sáu CMK cũ gỡ khi không còn gì dùng | Chấp nhận |
+| [0088](0088-ci-plan-empty-state.md) | Job `plan` của `svp-infra` plan `aws/envs/<env>` cả khi state rỗng (mọi thay đổi là `create`, khoá ký media dùng một lần trong lượt) để lỗi lúc plan của root env, cả phần riêng của prd, lộ trên PR giữa các buổi; trừ env có `managed_grafana` `session`; `aws/gitops/<env>` vẫn không plan trên CI; chỉnh [0076](0076-terraform-plan-infracost-pr.md) §7 | Chấp nhận |
 
 ## Chuẩn áp dụng
 
