@@ -7,6 +7,8 @@ Mục lục theo [Diátaxis](https://diataxis.fr): mỗi tài liệu thuộc m�
 
 - [`tutorials/first-run.md`](tutorials/first-run.md): clone repo, dựng stack bằng `make up OBS=lgtm`, chạy `make smoke`, đọc một trace
   trong Grafana.
+- [`tutorials/k3d-gitops.md`](tutorials/k3d-gitops.md): dựng đường GitOps của stg trên k3d bằng `make k8s-gitops-up`, đọc wave,
+  overlay, Kyverno, mesh, chạy `make k8s-smoke`, rồi so từng pha với buổi stg trên AWS.
 
 ## How-to: làm một việc cụ thể
 
