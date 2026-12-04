@@ -125,7 +125,8 @@ Compose và k3d không chạy cùng lúc: mỗi bên từ chối khi bên kia đ
 
 Mục lục đủ ở [`docs/README.md`](docs/README.md), theo bốn loại [Diátaxis](https://diataxis.fr):
 
-- **Tutorial:** [`docs/tutorials/first-run.md`](docs/tutorials/first-run.md): dựng stack, chạy luồng đầu-cuối, đọc một trace.
+- **Tutorial:** [`docs/tutorials/first-run.md`](docs/tutorials/first-run.md): dựng stack, chạy luồng đầu-cuối, đọc một trace;
+  [`docs/tutorials/k3d-gitops.md`](docs/tutorials/k3d-gitops.md): đường GitOps của stg trên k3d, so với buổi stg trên AWS.
 - **How-to:** [`docs/runbooks/`](docs/runbooks/): một runbook cho mỗi cảnh báo mức page và các quy trình tay. Mở khi có cảnh báo.
 - **Reference:** [`docs/reference/`](docs/reference/): lệnh `make`, biến môi trường, compose, k3d, EKS, CI, contract, quy ước test.
 - **Explanation:** [`docs/architecture.md`](docs/architecture.md), [`docs/explanation/`](docs/explanation/), [`docs/threat-model.md`](docs/threat-model.md)
