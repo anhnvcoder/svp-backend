@@ -35,13 +35,13 @@ CHAINSAW_VERSION           := v0.2.15
 # the module through the Go module proxy (checked against the checksum database, as go install does) and builds it in
 # its own folder, with the version helmfile --version reports.
 # renovate: datasource=go depName=github.com/helmfile/helmfile
-HELMFILE_VERSION           := v1.8.2
+HELMFILE_VERSION           := v1.8.6
 # actionlint also runs shellcheck on every `run:` script when shellcheck is on PATH: the CI runner has it, a dev
 # machine need not.
 # renovate: datasource=go depName=github.com/rhysd/actionlint
 ACTIONLINT_VERSION         := v1.7.12
 # renovate: datasource=go depName=golang.org/x/vuln
-GOVULNCHECK_VERSION        := v1.9.0
+GOVULNCHECK_VERSION        := v1.10.0
 
 # CI only (`make ci-tools`, Linux amd64 runner): a dev machine installs buf and Helm with Homebrew at these versions.
 # Helm's archive is checked against the sha256 published with the release (helm-<version>-linux-amd64.tar.gz.sha256sum),
@@ -49,7 +49,7 @@ GOVULNCHECK_VERSION        := v1.9.0
 # renovate: datasource=go depName=github.com/bufbuild/buf
 BUF_VERSION                := v1.75.0
 # renovate: datasource=github-releases depName=helm/helm
-HELM_VERSION               := v4.3.1
+HELM_VERSION               := v4.3.2
 HELM_LINUX_AMD64_SHA256    := 0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
 # Scanner and SBOM generator, run from their official images pinned by digest, the same reference on a dev machine and
 # in CI: nothing to install and no setup action to trust (both trivy setup actions were hijacked in March 2026), and a
@@ -69,7 +69,7 @@ COSIGN_IMAGE := ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc343511604
 # start inside the cluster to measure the system rather than the home network. The k6 of Homebrew is not pinned. v2: the v1
 # line only gets security fixes.
 # renovate: datasource=docker depName=grafana/k6
-K6_IMAGE := grafana/k6:2.3.0@sha256:2dd4756ec6e14e62778916e1eb850108e4b499304c02df56760fa0bdb0fba0b8
+K6_IMAGE := grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
 # DAST (make dast): the same pinned image on a dev machine and in the CI job stack.
 # renovate: datasource=docker depName=schemathesis/schemathesis
 SCHEMATHESIS_IMAGE := schemathesis/schemathesis:4.32.4@sha256:b501f25d00fa6e2b393ddd1b525a11bb560d593fd06268491595c2e439090bf0
@@ -85,14 +85,14 @@ KYVERNO_CLI_IMAGE := ghcr.io/kyverno/kyverno-cli:v1.19.1@sha256:ced7b2be0b04250c
 # oasdiff compares the spec of a pull request with its base (make api-contract-check), ORAS pushes a new version to
 # GHCR as an OCI artifact on main (deploy/ci/contract.sh); no GitHub Action of either is used.
 # renovate: datasource=docker depName=tufin/oasdiff
-OASDIFF_IMAGE := tufin/oasdiff:v1.34.1@sha256:67a23cfea7d251e2ae34ee703ac8733c5d96bc2e7b90fd0f4d475ec99367b85f
+OASDIFF_IMAGE := tufin/oasdiff:v1.41.0@sha256:cb7cd2acde680a724c9d08c27bc687c83628c02c5869ead033b857935fb4e9f4
 # renovate: datasource=docker depName=ghcr.io/oras-project/oras
 ORAS_IMAGE := ghcr.io/oras-project/oras:v1.3.6@sha256:9cfb578be975b762fd898b9d004243d8003aeb807a3e15b2ed212cdd1326c9eb
 # yq of the steps of images.yml that write svp-gitops (jobs promote and promote-prd, through yq_ of deploy/ci/common.sh),
 # from its official image pinned by digest, run without network: the yq preinstalled on the runner changes with the
 # runner image, unseen by Renovate and unreviewed, and these steps write the deployment repository.
 # renovate: datasource=docker depName=mikefarah/yq
-YQ_IMAGE := mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
+YQ_IMAGE := mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2
 # conftest applies the Rego policies of deploy/ci/ignorefile-policies/ (the scan gate's ignore files) and
 # deploy/ci/gitops-tree-policies/ (a tree of svp-gitops), without network. yq above finds a key written twice, which
 # conftest's parser hides.
@@ -301,7 +301,7 @@ helm-check: helm-docs-check ## helm lint and helm template every chart of the wo
 # values.yaml: helm-docs-check mounts the repository read-only, has helm-docs print what it would write (--dry-run) and
 # fails when README.md differs; helm-check runs it.
 # renovate: datasource=docker depName=jnorwood/helm-docs
-HELM_DOCS_IMAGE := jnorwood/helm-docs:v1.14.2@sha256:7e562b49ab6b1dbc50c3da8f2dd6ffa8a5c6bba327b1c6335cc15ce29267979c
+HELM_DOCS_IMAGE := jnorwood/helm-docs:v1.15.1@sha256:7461e4371ac7fe04f1d7057d65f4c3b60c15e3c3485c246a793e82a4ae58d60a
 HELM_DOCS_CHART := deploy/helm/svp-service
 HELM_DOCS = env -u DOCKER_DEFAULT_PLATFORM docker run --rm --network none --user "$$(id -u):$$(id -g)" \
 	-v "$(CURDIR):/helm-docs$(1)" '$(HELM_DOCS_IMAGE)' --chart-search-root $(HELM_DOCS_CHART)
@@ -441,7 +441,7 @@ zizmor: ## Security lint of the workflows with the pinned zizmor (online audits 
 # relative link that leaves it (to plans/, which is no repository's) is an error on purpose. Both tools always run; the
 # exit code is not 0 when either reports a problem.
 # renovate: datasource=docker depName=davidanson/markdownlint-cli2
-MARKDOWNLINT_IMAGE := davidanson/markdownlint-cli2:v0.24.0@sha256:70ead7c0352d22d04bbe612cd96b54ec591538d8f4626cafe391bb2ecf3639ca
+MARKDOWNLINT_IMAGE := davidanson/markdownlint-cli2:v0.24.2@sha256:c768e94d8bb161c449bde28f60656929ca1f02c3010a405f65c9cac71563a889
 # renovate: datasource=docker depName=lycheeverse/lychee
 LYCHEE_IMAGE := lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
 # zsh reads :<letter> after $VAR as a history modifier and drops it without an error, so a command copied from a code
@@ -475,7 +475,7 @@ docs-check: ## markdownlint-cli2 + lychee --offline on the Markdown (DOCS='<file
 # file; --scale 1 gives the SVG its own size. NAMES='<name ...>' limits both targets, LAYOUT overrides the engine,
 # OUT=<dir in repo> writes elsewhere, SUFFIX renames, PNG=1 adds a PNG per theme. Same recipe as svp-infra's Makefile.
 # renovate: datasource=docker depName=d2lang/d2
-D2_IMAGE         := d2lang/d2:v0.9.0@sha256:0f9237e0213338415de5ef7436c92450ddd04e0e6e7df2db3f41387322df97b9
+D2_IMAGE         := d2lang/d2:v0.10.1@sha256:2fab3bef7fadc0f6ae56ded6ec2fac23ababdbacea5178d804af5c340a354daf
 DIAGRAMS_DIR := docs/diagrams
 NAMES ?=
 OUT ?=
