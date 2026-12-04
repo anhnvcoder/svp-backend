@@ -117,7 +117,7 @@ s3:
   # nothing of the store is rendered here. Postgres archives into s3, so external needs postgres.mode external too.
   mode: cluster
   # The object store, the same image as compose's s3 (RustFS), pinned by the digest of its multi-arch index.
-  image: docker.io/rustfs/rustfs:1.0.5@sha256:b81d16a90ee25bd9511280127ca1471788c6e874cf0f0da759645f46b2dc1d74
+  image: docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
   storage: 5Gi
   resources:
     requests: {cpu: 100m, memory: 256Mi}
