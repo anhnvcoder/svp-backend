@@ -1,5 +1,5 @@
-// Command feed-service serves svp.feed.v1.FeedService over gRPC from its read model, which it
-// builds from user.follows.v1 and video.lifecycle.v1.
+// Command feed-service serves svp.feed.v1.FeedService over gRPC from its read model, built from
+// the user.follows.v1 and video.lifecycle.v1 topics.
 //
 // Subcommands, in the service binary because its distroless image has no shell, curl or migration
 // tool:
