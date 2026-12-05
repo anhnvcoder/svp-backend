@@ -191,7 +191,7 @@ test_ge() {
 # after_install NAME: what must hold after release NAME before the next wave may rely on it, beyond the pods helm's
 # --wait already waited for.
 after_install() {
-  local cert webhook_kind
+  local cert webhook_kind policies policy
   case $1 in
     svp-cluster)
       # The two certificates of Gateway svp are issued asynchronously by cert-manager, and Envoy Gateway programs the
@@ -241,11 +241,18 @@ after_install() {
       ok "Kyverno's webhook configurations registered"
       ;;
     svp-policy)
-      # The policy counts only once Kyverno has compiled it and registered its webhook, which takes the requests of
-      # namespace svp only; the services (wave 7) start after that.
-      wait_until 120 "ImageValidatingPolicy svp-images ready, its webhook registered for namespace svp" \
-        image_policy_ready svp-images
-      ok "ImageValidatingPolicy svp-images ready (Audit: violations go to PolicyReports), its webhook takes namespace svp only"
+      # Each image policy the release renders (the provenance one only when the release checks provenance) counts only
+      # once Kyverno has compiled it and registered its webhook, which takes the requests of namespace svp only; the
+      # services (wave 7) start after that.
+      policies=$(hc -n kyverno get manifest svp-policy |
+        awk '/^---/ { k = 0 } $0 == "kind: ImageValidatingPolicy" { k = 1 } k && /^  name: / { print $2; k = 0 }') ||
+        fail "read the manifest of release svp-policy"
+      [ -n "$policies" ] || fail "release svp-policy renders no ImageValidatingPolicy"
+      for policy in $policies; do
+        wait_until 120 "ImageValidatingPolicy $policy ready, its webhook registered for namespace svp" \
+          image_policy_ready "$policy"
+      done
+      ok "ImageValidatingPolicies ${policies//$'\n'/, } ready (Audit: violations in PolicyReports), webhooks: svp only"
       ;;
     keda)
       # The HPA KEDA makes for a ScaledObject reads the lag through this API; until the metrics server behind it

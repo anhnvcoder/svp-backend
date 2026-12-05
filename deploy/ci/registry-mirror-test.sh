@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for the registry values of chart svp-policy: policy svp-registry-mirror (registryMirror.rules), applied by the
 # Kyverno CLI of KYVERNO_CLI_IMAGE (no network) to sample pods with the rules eks sets, and the release registry and
-# credentials of ImageValidatingPolicy svp-images (releaseRegistry, registryCredentials). The default values render
+# credentials of every image policy svp-images-* (releaseRegistry, registryCredentials). The default values render
 # neither. Needs bash, helm, jq and Docker: no network once the CLI image is pulled.
 
 # Usage, from anywhere: deploy/ci/registry-mirror-test.sh
@@ -33,6 +33,14 @@ render() {
 # doc KIND FILE: the document of FILE whose kind is KIND.
 doc() { awk -v kind="kind: $1" '/^---/ { if (keep) exit; buf = ""; next } { buf = buf $0 "\n" } $0 == kind { keep = 1 }
   END { if (keep) printf "%s", buf }' "$2"; }
+# ivp_docs FILE DIR: each ImageValidatingPolicy of FILE into DIR/<its name>.yaml; prints the names in order.
+ivp_docs() {
+  mkdir -p "$2"
+  awk -v dir="$2" 'function flush() { if (keep) { printf "%s", buf >(dir "/" name ".yaml"); close(dir "/" name ".yaml")
+      print name } buf = ""; keep = 0; name = "" }
+    /^---/ { flush(); next } { buf = buf $0 "\n" } $0 == "kind: ImageValidatingPolicy" { keep = 1 }
+    keep && name == "" && /^  name: / { name = $2 } END { flush() }' "$1"
+}
 
 # The rules eks sets from cluster.ecrRegistry (platforms/eks/svp-policy.values.tpl of svp-gitops), one per upstream;
 # ghcr.io/ before its longer ghcr.io/anhnvcoder/, which must still win.
@@ -50,44 +58,57 @@ registryCredentials:
   providers: [amazon]
 EOF
 
-# --- Default values: svp-images alone, without credentials.
-if render "$work/default" && grep -q '^kind: ImageValidatingPolicy$' "$work/default" &&
-  ! grep -q '^kind: MutatingPolicy$' "$work/default" && ! grep -q '^  credentials:' "$work/default"; then
-  ok "default values render svp-images alone, without credentials"
+# --- Default values: the two image policies, without credentials.
+if render "$work/default" && [ "$(ivp_docs "$work/default" "$work/default.d" | tr '\n' ' ')" = \
+  "svp-images-sig svp-images-vuln " ] && ! grep -q '^kind: MutatingPolicy$' "$work/default" &&
+  ! grep -q '^  credentials:' "$work/default"; then
+  ok "default values render svp-images-sig and svp-images-vuln alone, without credentials"
 else
   bad "default values: $(tail -n 3 "$work/default")"
 fi
 
-# --- eks values: svp-images matches the release images in the ECR registry, with the same attestors.
-if ! render "$work/eks" -f "$work/eks.yaml"; then
+# --- eks values, with provenance as every environment's overlay sets it: each of the three image policies matches the
+# release images in the ECR registry, with the same attestors.
+if ! render "$work/eks" -f "$work/eks.yaml" --set imageVerification.requireProvenance=true; then
   bad "eks values: helm template fails: $(tail -n 3 "$work/eks")"
 fi
-doc ImageValidatingPolicy "$work/eks" >"$work/eks-ivp.yaml"
+mkdir "$work/kyverno.d"
+policies=$(ivp_docs "$work/eks" "$work/kyverno.d")
+if [ "$(tr '\n' ' ' <<<"$policies")" = "svp-images-sig svp-images-vuln svp-images-prov " ]; then
+  ok "eks: three image policies, svp-images-sig, svp-images-vuln and svp-images-prov"
+else
+  bad "eks: image policies $(tr '\n' ' ' <<<"$policies"), not svp-images-sig svp-images-vuln svp-images-prov"
+fi
 doc MutatingPolicy "$work/eks" >"$work/mirror.yaml"
 want=$(jq -r --arg r "$ecr/" '.sources[] | (.imagePrefix | sub("^ghcr.io/anhnvcoder/"; $r)) as $p
   | (.services + .drillImages)[] | ($p + . + "@*"), ($p + . + ":*")' "$chart/files/sources.json" | sort)
-got=$(sed -n 's/^    - glob: "\(.*\)"$/\1/p' "$work/eks-ivp.yaml" | sort)
-if [ -n "$got" ] && [ "$got" = "$want" ]; then
-  ok "eks: svp-images matches each published name under releaseRegistry ($(grep -c . <<<"$got") globs)"
-else
-  bad "eks: matchImageReferences: want $(tr '\n' ' ' <<<"$want")got $(tr '\n' ' ' <<<"$got")"
-fi
-if grep -q 'ghcr\.io' "$work/eks-ivp.yaml"; then
-  bad "eks: svp-images still names ghcr.io: $(grep -m 1 'ghcr\.io' "$work/eks-ivp.yaml")"
-else
-  ok "eks: svp-images names no image prefix on ghcr.io"
-fi
-attestors() { sed -n '/^  attestors:$/,/^  [^ ]/p' "$1"; }
-if [ "$(attestors "$work/eks-ivp.yaml")" = "$(attestors "$work/default")" ]; then
-  ok "eks: the attestors of svp-images are those of the default values"
-else
-  bad "eks: the attestors of svp-images differ from those of the default values"
-fi
-if [ "$(sed -n '/^  credentials:$/,/^  [^ ]/p' "$work/eks-ivp.yaml" | sed -n 's/^    - //p')" = amazon ]; then
-  ok "eks: svp-images reads the registry with credentials provider amazon"
-else
-  bad "eks: no credentials.providers [amazon] in svp-images"
-fi
+# attestors FILE: the attestors block of the policy in FILE, without the key after it.
+attestors() { awk '/^  attestors:$/ { on = 1; print; next } on && /^  [^ ]/ { on = 0 } on' "$1"; }
+default_attestors=$(attestors "$work/default.d/svp-images-sig.yaml")
+for p in $policies; do
+  f=$work/kyverno.d/$p.yaml
+  got=$(sed -n 's/^    - glob: "\(.*\)"$/\1/p' "$f" | sort)
+  if [ -n "$got" ] && [ "$got" = "$want" ]; then
+    ok "eks: $p matches each published name under releaseRegistry ($(grep -c . <<<"$got") globs)"
+  else
+    bad "eks: matchImageReferences of $p: want $(tr '\n' ' ' <<<"$want")got $(tr '\n' ' ' <<<"$got")"
+  fi
+  if grep -q 'ghcr\.io' "$f"; then
+    bad "eks: $p still names ghcr.io: $(grep -m 1 'ghcr\.io' "$f")"
+  else
+    ok "eks: $p names no image prefix on ghcr.io"
+  fi
+  if [ -n "$default_attestors" ] && [ "$(attestors "$f")" = "$default_attestors" ]; then
+    ok "eks: the attestors of $p are those of the default values"
+  else
+    bad "eks: the attestors of $p differ from those of the default values"
+  fi
+  if [ "$(sed -n '/^  credentials:$/,/^  [^ ]/p' "$f" | sed -n 's/^    - //p')" = amazon ]; then
+    ok "eks: $p reads the registry with credentials provider amazon"
+  else
+    bad "eks: no credentials.providers [amazon] in $p"
+  fi
+done
 
 # --- Sample pods: each upstream to its path in the ECR registry, digests kept; kyverno and other hosts unchanged.
 # Expected: namespace/pod field index image-after (image-before in the pods below, same order).
@@ -165,8 +186,7 @@ kyverno/kyverno containers 0 redis:8@$digest
 EOF
 
 image=$(tool_image KYVERNO_CLI_IMAGE)
-mkdir "$work/kyverno.d"
-cp "$work/eks-ivp.yaml" "$work/mirror.yaml" "$work/pods.yaml" "$work/kyverno.d/"
+cp "$work/mirror.yaml" "$work/pods.yaml" "$work/kyverno.d/"
 # kyverno CLI: the policy file and the pods, as the calling user, without network.
 kyverno_cli() {
   docker_ run --rm --user "$(id -u):$(id -g)" --network none -v "$work/kyverno.d:/w:ro" "$image" apply "/w/$1" \
@@ -188,13 +208,15 @@ else
   bad "svp-registry-mirror rewrites other images than expected (- expected, + got):"$'\n'"$(cat "$work/diff")"
 fi
 # The CLI drops a policy whose schema it does not know: a wrong place for credentials would apply no rule at all. The
-# pod of namespace svp, not rewritten here, fails svp-images; the CLI exits 1 for it.
-kyverno_cli eks-ivp.yaml >"$work/ivp-applied" 2>&1 || true
-if grep -q '^Applying 1 policy rule' "$work/ivp-applied"; then
-  ok "the Kyverno CLI loads svp-images with the eks values (credentials in its schema)"
-else
-  bad "the Kyverno CLI does not load svp-images with the eks values: $(head -n 3 "$work/ivp-applied")"
-fi
+# pod of namespace svp, not rewritten here, fails each image policy; the CLI exits 1 for it.
+for p in $policies; do
+  kyverno_cli "$p.yaml" >"$work/ivp-applied" 2>&1 || true
+  if grep -q '^Applying 1 policy rule' "$work/ivp-applied"; then
+    ok "the Kyverno CLI loads $p with the eks values (credentials in its schema)"
+  else
+    bad "the Kyverno CLI does not load $p with the eks values: $(head -n 3 "$work/ivp-applied")"
+  fi
+done
 
 # --- Values the chart refuses.
 # refused NAME MESSAGE VALUES: helm template with the YAML VALUES fails with MESSAGE.

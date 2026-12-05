@@ -75,7 +75,14 @@ done
 kill "$pid" 2>/dev/null
 wait "$pid" 2>/dev/null
 histogram kyverno_admission_review_duration_seconds kyverno_admission_review_duration_seconds "" 20 30 <<<"$text"
-histogram kyverno_image_validating_policy_execution_duration_seconds \
-  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images"}' 'policy_name="svp-images"' \
-  20 30 <<<"$text"
+# One line per image policy with a webhook of its own (ivpol.validate.kyverno.svc-<fail|ignore>-finegrained-<policy>):
+# the policies the cluster runs, whatever their number.
+policies=$(sed -n 's/^ivpol\.validate\.kyverno\.svc-[a-z]*-finegrained-//p' <<<"$names" | sort -u)
+[ -n "$policies" ] ||
+  echo "NOTE  kyverno: no image policy with a webhook of its own (ivpol.*-finegrained-<policy>) to read policy_name from"
+for policy in $policies; do
+  histogram kyverno_image_validating_policy_execution_duration_seconds \
+    "kyverno_image_validating_policy_execution_duration_seconds{policy_name=\"$policy\"}" "policy_name=\"$policy\"" \
+    20 30 <<<"$text"
+done
 exit 0

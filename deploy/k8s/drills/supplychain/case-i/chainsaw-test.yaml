@@ -12,14 +12,14 @@ metadata:
 spec:
   description: (i) an UPDATE that sets a running pod's image to an unsigned one is refused
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
-  # on the dev path k needs the policy in Audit, before any case puts it in Enforce. Still one test at a time:
+  # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
   concurrent: true
   # Namespace svp exists: Chainsaw neither creates nor deletes it.
   namespace: svp
   steps:
   - name: i-setup
-    description: (i) Chainsaw on k3d-svp, the policy ready, its webhooks noted; on the dev path the policy in Enforce for the case (enforceTmp)
+    description: (i) Chainsaw on k3d-svp, the policies ready, their webhooks noted; on the dev path the policies in Enforce for the case (enforceTmp)
     try:
     - script:
         shell: bash
@@ -69,7 +69,7 @@ spec:
           bad_image
           timed kc -n svp patch pod "$target" --type=strategic --dry-run=server \
             -p "{\"spec\":{\"containers\":[{\"name\":\"$target_container\",\"image\":\"$bad\"}]}}"
-          refused "$bad_rule" "pod svp/$target with container $target_container set to $bad (UPDATE)"
+          refused "$bad_rule${bad_others:+$'\n'$bad_others}" "pod svp/$target with container $target_container set to $bad (UPDATE)"
           finish
         check:
           ($error == null): true

@@ -58,11 +58,14 @@ if render "$table" && grep -q 'kind: ImageValidatingPolicy' "$work/out"; then
 else
   fail "the table of the working tree: helm template fails: $(tail -n 3 "$work/out")"
 fi
+# The first image policy: every one has the same matchImageReferences and attestors (deploy/ci/svp-policy-test.sh).
+awk '/^---/ { if (keep) exit; buf = ""; next } { buf = buf $0 "\n" } $0 == "kind: ImageValidatingPolicy" { keep = 1 }
+  END { if (keep) printf "%s", buf }' "$work/out" >"$work/policy"
 # matchImageReferences: exactly <imagePrefix><name>@* and <imagePrefix><name>:* for every name of every source, no glob
 # of a whole prefix (an image under a prefix with a name nobody publishes would make Kyverno ask the registry first).
 want=$(jq -r '.sources[] | .imagePrefix as $p | (.services + .drillImages)[] | ($p + . + "@*"), ($p + . + ":*")' \
   "$table" | sort)
-got=$(sed -n '/^  matchImageReferences:$/,/^  [^ ]/p' "$work/out" | sed -n 's/^    - glob: "\(.*\)"$/\1/p' | sort)
+got=$(sed -n '/^  matchImageReferences:$/,/^  [^ ]/p' "$work/policy" | sed -n 's/^    - glob: "\(.*\)"$/\1/p' | sort)
 if [ -n "$got" ] && [ "$got" = "$want" ] && ! grep -q '/\*$' <<<"$got"; then
   ok "matchImageReferences is one @* and one :* glob per published name ($(grep -c . <<<"$got") globs), none of a whole prefix"
 else
@@ -71,7 +74,7 @@ fi
 
 # attestors: one per source, named after it, with that source's identity.
 want=$(jq -r '.sources[] | "\(.name) \(.issuer) \(.subject)"' "$table")
-got=$(sed -n '/^  attestors:$/,/^  [^ ]/p' "$work/out" | awk '
+got=$(sed -n '/^  attestors:$/,/^  [^ ]/p' "$work/policy" | awk '
   /^    - name: / { name = $3 } /- issuer: / { issuer = $3 } /^ *subject: / { gsub(/"/, "", issuer); gsub(/"/, "", $2)
     print name, issuer, $2 }')
 if [ -n "$got" ] && [ "$got" = "$want" ]; then

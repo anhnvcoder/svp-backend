@@ -1,7 +1,7 @@
-# Supply chain drill, case f: an attestation too old. A temporary copy of the policy (maximum age 5 seconds, mode
-# Enforce, only pods labelled svp-drill=supplychain-stale) refuses a pod with the image of case a, with the age rule's
-# message, while every webhook of the image policies still selects namespace svp only; the copy and its webhook are gone
-# before the test ends, also when a step fails.
+# Supply chain drill, case f: an attestation too old. A temporary copy of the policies (svp-drill-stale-*: maximum age
+# 5 seconds, mode Enforce, only pods labelled svp-drill=supplychain-stale) refuses a pod with the image of case a, with
+# the age rule's message, while every webhook of the image policies still selects namespace svp only; the copies and
+# their webhooks are gone before the test ends, also when a step fails.
 
 # The vuln attestation is always older than 5 seconds here, so the case only checks with cosign that the image has one
 # (without it Kyverno would refuse for the missing attestation, which shows nothing about the age). SKIP while no pod of
@@ -17,14 +17,14 @@ metadata:
 spec:
   description: (f) a copy of the policy with a maximum age of 5 s refuses a signed release for its old attestation
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
-  # on the dev path k needs the policy in Audit, before any case puts it in Enforce. Still one test at a time:
+  # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
   concurrent: true
   # Namespace svp exists: Chainsaw neither creates nor deletes it.
   namespace: svp
   steps:
   - name: f-setup
-    description: (f) Chainsaw on k3d-svp, the policy ready, its webhooks noted; on the dev path the policy in Enforce for the case (enforceTmp)
+    description: (f) Chainsaw on k3d-svp, the policies ready, their webhooks noted; on the dev path the policies in Enforce for the case (enforceTmp)
     try:
     - script:
         shell: bash
@@ -61,7 +61,7 @@ spec:
           . ../lib.sh
           webhooks_back
   - name: f-stale-policy
-    description: (f) the signed release has a vuln attestation; temporary policy svp-drill-stale (maximum age 5s, pods labelled svp-drill=supplychain-stale) ready with its webhook
+    description: (f) the signed release has a vuln attestation; temporary policies svp-drill-stale-* (maximum age 5s, pods labelled svp-drill=supplychain-stale) ready with their webhooks
     try:
     - script:
         shell: bash
@@ -84,8 +84,8 @@ spec:
             --set imageVerification.maxAttestationAge=5s --set name=svp-drill-stale \
             --set-json 'objectSelector={"matchLabels":{"svp-drill":"supplychain-stale"}}' >"$work/policy.yaml" ||
             fail "render chart svp-policy as svp-drill-stale"
-          apply_policy svp-drill-stale "$work/policy.yaml"
-          ok "(f) $signed has a vuln attestation of $policy_subject; temporary policy svp-drill-stale ready"
+          apply_policy "$work/policy.yaml"
+          ok "(f) $signed has a vuln attestation of $policy_subject; temporary policies svp-drill-stale-* ready"
     cleanup:
     - script:
         shell: bash

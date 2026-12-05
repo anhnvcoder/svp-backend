@@ -44,7 +44,9 @@ cat >"$work/bin/nc" <<'EOF'
 EOF
 chmod 755 "$work/bin/kubectl" "$work/bin/curl" "$work/bin/nc"
 
-hook=ivpol.validate.kyverno.svc-ignore-finegrained-svp-images
+hook=ivpol.validate.kyverno.svc-ignore-finegrained-svp-images-sig
+vuln_hook=ivpol.validate.kyverno.svc-ignore-finegrained-svp-images-vuln
+prov_hook=ivpol.validate.kyverno.svc-ignore-finegrained-svp-images-prov
 other=validate.kyverno.svc-fail
 cat >"$work/apiserver.txt" <<SAMPLE
 # TYPE apiserver_admission_webhook_admission_duration_seconds histogram
@@ -70,18 +72,28 @@ kyverno_admission_review_duration_seconds_bucket{le="30",resource_kind="Pod"} 44
 kyverno_admission_review_duration_seconds_bucket{le="+Inf",resource_kind="Pod"} 45
 kyverno_admission_review_duration_seconds_sum{resource_kind="Pod"} 90
 kyverno_admission_review_duration_seconds_count{resource_kind="Pod"} 45
-kyverno_image_validating_policy_execution_duration_seconds_bucket{le="20",policy_name="svp-images"} 5
-kyverno_image_validating_policy_execution_duration_seconds_bucket{le="30",policy_name="svp-images"} 6
-kyverno_image_validating_policy_execution_duration_seconds_bucket{le="+Inf",policy_name="svp-images"} 6
-kyverno_image_validating_policy_execution_duration_seconds_sum{policy_name="svp-images"} 60
-kyverno_image_validating_policy_execution_duration_seconds_count{policy_name="svp-images"} 6
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="20",policy_name="svp-images-sig"} 5
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="30",policy_name="svp-images-sig"} 6
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="+Inf",policy_name="svp-images-sig"} 6
+kyverno_image_validating_policy_execution_duration_seconds_sum{policy_name="svp-images-sig"} 60
+kyverno_image_validating_policy_execution_duration_seconds_count{policy_name="svp-images-sig"} 6
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="20",policy_name="svp-images-vuln"} 3
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="30",policy_name="svp-images-vuln"} 4
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="+Inf",policy_name="svp-images-vuln"} 4
+kyverno_image_validating_policy_execution_duration_seconds_sum{policy_name="svp-images-vuln"} 50
+kyverno_image_validating_policy_execution_duration_seconds_count{policy_name="svp-images-vuln"} 4
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="20",policy_name="svp-images-prov"} 1
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="30",policy_name="svp-images-prov"} 1
+kyverno_image_validating_policy_execution_duration_seconds_bucket{le="+Inf",policy_name="svp-images-prov"} 2
+kyverno_image_validating_policy_execution_duration_seconds_sum{policy_name="svp-images-prov"} 45
+kyverno_image_validating_policy_execution_duration_seconds_count{policy_name="svp-images-prov"} 2
 kyverno_image_validating_policy_execution_duration_seconds_bucket{le="20",policy_name="other"} 900
 kyverno_image_validating_policy_execution_duration_seconds_bucket{le="30",policy_name="other"} 900
 kyverno_image_validating_policy_execution_duration_seconds_bucket{le="+Inf",policy_name="other"} 900
 kyverno_image_validating_policy_execution_duration_seconds_sum{policy_name="other"} 900
 kyverno_image_validating_policy_execution_duration_seconds_count{policy_name="other"} 900
 SAMPLE
-printf '%s\n' "$hook" "validate.kyverno.svc-fail-finegrained-svp-policy" >"$work/webhooks.txt"
+printf '%s\n' "$hook" "$vuln_hook" "$prov_hook" "validate.kyverno.svc-fail-finegrained-svp-policy" >"$work/webhooks.txt"
 
 # run NAME [VAR=VALUE...]: runs admission-metrics.sh with fake tools and logs output to $work/NAME.log.
 run() {
@@ -94,24 +106,38 @@ run() {
 }
 
 run all
-has all "the apiserver line adds the series of the webhook (rejected false and true) and leaves the other webhook out" \
-  "apiserver_admission_webhook_admission_duration_seconds{name=$hook}: _count 12, _sum 60.000 s, mean 5.000 s, <= 10 s: 8, <= 25 s: 11, > 25 s: 1"
+has all "the apiserver line adds the series of the webhooks (rejected false and true) and leaves the other webhook out" \
+  "apiserver_admission_webhook_admission_duration_seconds{name=$hook $vuln_hook $prov_hook}: _count 12, _sum 60.000 s, mean 5.000 s, <= 10 s: 8, <= 25 s: 11, > 25 s: 1"
 has all "it says where 20 s and 30 s fall in the buckets" \
   "20 s lies between le=10 and le=25, the 30 s timeout of the webhook between le=25 and +Inf"
 has all "the Kyverno admission review line" \
   "kyverno_admission_review_duration_seconds: _count 45, _sum 90.000 s, mean 2.000 s, <= 20 s: 40, <= 30 s: 44, > 30 s: 1"
-has all "the line of policy svp-images leaves the other policy out" \
-  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images"}: _count 6, _sum 60.000 s, mean 10.000 s, <= 20 s: 5, <= 30 s: 6, > 30 s: 0'
+has all "a line for policy svp-images-sig, the other policy left out" \
+  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images-sig"}: _count 6, _sum 60.000 s, mean 10.000 s, <= 20 s: 5, <= 30 s: 6, > 30 s: 0'
+has all "a line for policy svp-images-vuln" \
+  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images-vuln"}: _count 4, _sum 50.000 s, mean 12.500 s, <= 20 s: 3, <= 30 s: 4, > 30 s: 0'
+has all "a line for policy svp-images-prov" \
+  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images-prov"}: _count 2, _sum 45.000 s, mean 22.500 s, <= 20 s: 1, <= 30 s: 1, > 30 s: 1'
+lacks all "no line for a policy without a webhook of its own" 'policy_name="other"'
 lacks all "only ivpol.* webhooks are read from the configuration" "svc-fail-finegrained-svp-policy"
+
+printf '%s\n' "$hook" "$vuln_hook" >"$work/webhooks-noprov.txt"
+run noprov FAKE_WEBHOOKS="$work/webhooks-noprov.txt"
+has noprov "without svp-images-prov, a line for svp-images-sig" 'policy_name="svp-images-sig"}: _count 6'
+has noprov "and for svp-images-vuln" 'policy_name="svp-images-vuln"}: _count 4'
+lacks noprov "and none for svp-images-prov, whose series are there" 'policy_name="svp-images-prov"'
 
 printf '%s\n' ivpol.validate.kyverno.svc-fail-finegrained-other >"$work/webhooks-other.txt"
 run other FAKE_WEBHOOKS="$work/webhooks-other.txt"
 has other "a webhook with no series is a NOTE" \
   "NOTE  apiserver_admission_webhook_admission_duration_seconds{name=ivpol.validate.kyverno.svc-fail-finegrained-other}: no apiserver_admission_webhook_admission_duration_seconds_count and _sum series"
+has other "the policy of that webhook has its line" \
+  'kyverno_image_validating_policy_execution_duration_seconds{policy_name="other"}: _count 900'
 printf '%s\n' validate.kyverno.svc-fail >"$work/webhooks-none.txt"
 run none FAKE_WEBHOOKS="$work/webhooks-none.txt"
 has none "no webhook of an image policy is a NOTE" "NOTE  apiserver: no webhook of an image policy (ivpol.*)"
 has none "Kyverno's histograms are still read" "kyverno_admission_review_duration_seconds: _count 45"
+has none "with no policy to read a NOTE" "NOTE  kyverno: no image policy with a webhook of its own"
 sed '/le="25"/d' "$work/apiserver.txt" >"$work/apiserver-nobucket.txt"
 run nobucket FAKE_APISERVER="$work/apiserver-nobucket.txt"
 has nobucket "a missing bucket is a NOTE that says which" "but no bucket le= 25"
@@ -119,8 +145,8 @@ has nobucket "a missing bucket is a NOTE that says which" "but no bucket le= 25"
 run kyverno-empty FAKE_KYVERNO="$work/empty.txt"
 has kyverno-empty "no Kyverno metrics is a NOTE for the review histogram" \
   "NOTE  kyverno_admission_review_duration_seconds: no kyverno_admission_review_duration_seconds_count and _sum series in what was read"
-has kyverno-empty "and for the policy histogram" \
-  'NOTE  kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images"}: no'
+has kyverno-empty "and for the histogram of each policy" \
+  'NOTE  kyverno_image_validating_policy_execution_duration_seconds{policy_name="svp-images-prov"}: no'
 run busy FAKE_PORTS_BUSY=1
 has busy "no free port is a NOTE" "NOTE  kyverno: no free port on 127.0.0.1 between 19100 and 19120 for a port-forward"
 run down FAKE_KUBECTL_FAIL=1

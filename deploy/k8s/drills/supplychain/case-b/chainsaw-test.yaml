@@ -1,7 +1,7 @@
 # Supply chain drill, case b: the unsigned image in a real Deployment of svp, not a dry run: its ReplicaSet reports
-# FailedCreate with the signature rule's message, a pod of it created fails the case, and the Deployment is deleted
-# again, also when a step fails. The image is value unsigned, else the newest drill-unsigned on GHCR (unsigned_image of
-# ../lib.sh). SKIP when neither is there, with the command that builds them.
+# FailedCreate with the signature, vuln or provenance rule's message (the first refusal wins), a pod of it created fails
+# the case, the Deployment is deleted again, also when a step fails. The image is value unsigned, else the newest
+# drill-unsigned on GHCR (unsigned_image of ../lib.sh). SKIP when neither is there, with the command that builds them.
 
 # Helpers, inputs and the verdict lines: ../lib.sh.
 apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -11,16 +11,16 @@ metadata:
   labels:
     drill: supplychain
 spec:
-  description: (b) a Deployment of svp with the unsigned image creates no pod, its ReplicaSet refused by the signature rule
+  description: (b) a Deployment of svp with the unsigned image creates no pod, its ReplicaSet refused by the image policies
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
-  # on the dev path k needs the policy in Audit, before any case puts it in Enforce. Still one test at a time:
+  # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
   concurrent: true
   # Namespace svp exists: Chainsaw neither creates nor deletes it.
   namespace: svp
   steps:
   - name: b-setup
-    description: (b) Chainsaw on k3d-svp, the policy ready, its webhooks noted; on the dev path the policy in Enforce for the case (enforceTmp)
+    description: (b) Chainsaw on k3d-svp, the policies ready, their webhooks noted; on the dev path the policies in Enforce for the case (enforceTmp)
     try:
     - script:
         shell: bash
@@ -114,7 +114,7 @@ spec:
             result FAIL "deployment svp/$deploy_name with $unsigned: no FailedCreate event of its ReplicaSet within 90 s"
           else
             out=$msg rc=1 ms=
-            refused "image without a keyless signature by" "deployment svp/$deploy_name with $unsigned: ReplicaSet FailedCreate"
+            refused "image without a keyless signature by"$'\n'"$(unsigned_others)" "deployment svp/$deploy_name with $unsigned: ReplicaSet FailedCreate"
             if [[ $pods == 0 ]]; then
               result PASS "deployment svp/$deploy_name has no pod"
             else
