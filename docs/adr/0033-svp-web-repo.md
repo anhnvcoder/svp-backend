@@ -177,3 +177,5 @@ Phụ lục: [`appendix/0033-svp-web-repo.md`](appendix/0033-svp-web-repo.md) (t
 - §2, §3, §9: [0036](0036-repo-rename.md): tên repo (`svp-web` thành `svp-frontend`, repo backend thành `svp-backend`), prefix và identity của hai nguồn, check không đọc bản clone repo web, bước 8 của §9 (gỡ `web` khỏi nguồn backend cũ) làm trong bảng chuyển.
 - §7: [0039](0039-mainpath-drills-scan-gate-sourcemaps.md): image `web-sourcemaps` và `gitops-sourcemaps.sh` bỏ; `verify.yml` thôi clone `svp-frontend` và input `web_ref` (bị thay một phần).
 - §10: [0035](0035-renovate-automerge.md): Renovate của `svp-web`: bản `patch`, `digest` của gói npm, Node, base image và service container của CI tự merge khi `ci-ok`, `images-ok` xanh; action, `.backend-commit`, `api/contract.json`, minor, major giữ tay.
+- §2: [0090](0090-image-policy-split.md): policy `svp-images` thành ba policy `svp-images-sig`, `-vuln`, `-prov`, mỗi cái cùng
+  `matchImageReferences` và `attestors` theo nguồn; phép 1, 2 ở `-sig`, phép 3–6 ở `-vuln`, phép 7–10 ở `-prov`.

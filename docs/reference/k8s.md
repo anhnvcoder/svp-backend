@@ -103,8 +103,10 @@ REDIRECTION:'.metadata.annotations.ambient\.istio\.io/redirection'`; quy trình 
 
 ## Kyverno và nguồn phát hành
 
-- Kyverno ([ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8), cùng `ImageValidatingPolicy` `svp-images` (chart
-  `deploy/helm/svp-policy`) trên hai đường, chỉ namespace `svp`: `make k8s-up` cài **Audit** (`failurePolicy: Ignore`,
+- Kyverno ([ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8), cùng ba `ImageValidatingPolicy` của chart `deploy/helm/svp-policy`
+  ([ADR-0090](../adr/0090-image-policy-split.md)): `svp-images-sig` (phép 1 prefix và digest, phép 2 chữ ký), `svp-images-vuln`
+  (attestation `vuln`) và `svp-images-prov` (provenance, chỉ khi `requireProvenance`), cùng match, cùng chế độ, mỗi cái một webhook mà API
+  server gọi song song; trên hai đường, chỉ namespace `svp`: `make k8s-up` cài **Audit** (`failurePolicy: Ignore`,
   image `dev-*` chưa ký của registry k3d vẫn chạy, vi phạm ghi vào PolicyReport), `make k8s-gitops-up` **Enforce**
   (`Deny` + `Fail`: chỉ nhận image của một **nguồn phát hành** theo digest, ký keyless bởi `images.yml@refs/heads/main` của repo
   nguồn đó, có attestation `vuln` đủ hai nền tảng, không CRITICAL, không quá 72 giờ; Kyverno chết thì pod `svp` mới bị từ chối,
@@ -122,8 +124,9 @@ REDIRECTION:'.metadata.annotations.ambient\.istio\.io/redirection'`; quy trình 
   tên, bảng bốn nguồn): template của chính commit đó render nó, script đọc nguồn đó là nguồn nghỉ hưu. `promoter` không trùng giữa các
   nguồn có nó. Repo này chỉ build, ký, promote image của nó
   (`built_services` của `deploy/k8s/lib.sh`); `svp_services` thêm `web`, mà rescan, promote prd,
-  check `svp-gitops`, `k8s/gitops.sh` đọc. Stg chạy web của repo `svp-frontend` từ 2026-10-30, prd từ 2026-10-31 (PR #22, #29 của `svp-gitops`). Policy: một glob mỗi tên được phát hành
-  (`<imagePrefix><tên>@*`, `<imagePrefix><tên>:*`; không glob cả prefix: Kyverno kéo từ registry mọi image khớp glob trước mọi phép,
+  check `svp-gitops`, `k8s/gitops.sh` đọc. Stg chạy web của repo `svp-frontend` từ 2026-10-30, prd từ 2026-10-31 (PR #22, #29 của
+  `svp-gitops`). Ba policy cùng: một glob mỗi tên được phát hành (`<imagePrefix><tên>@*`, `<imagePrefix><tên>:*`; không glob cả prefix:
+  Kyverno kéo từ registry mọi image khớp glob trước mọi phép,
   nên tên lạ dưới một prefix bị từ chối bằng lỗi registry thay vì phép 1, lượt `verify.yml` 41081463084), một attestor mỗi nguồn; phép 1
   nhận `<imagePrefix><tên>@sha256:<64 hex>` với `<tên>` thuộc `services` hay `drillImages` của nguồn có prefix đó (đường
   `api/gateway`, `web-sourcemaps` không pod nào chạy được); các phép chữ ký, `vuln`, provenance chọn attestor của nguồn theo prefix
@@ -141,7 +144,8 @@ REDIRECTION:'.metadata.annotations.ambient\.istio\.io/redirection'`; quy trình 
   hai chiều identity bị từ chối đúng message nêu nguồn, bản web đang chạy được nhận. **Build provenance**
   ([ADR-0027](../adr/0027-slsa-build-provenance.md) §4): giá trị `imageVerification.requireProvenance` của chart (mặc định `false`,
   render giống hệt trước; repository và ref mà provenance phải nêu là `repository`, `provenanceRef` của nguồn trong `sources.json`)
-  bật thì policy thêm attestation `provenance` và bốn phép kiểm sau sáu phép cũ, mỗi phép một message: provenance ký đúng identity
+  bật thì chart render thêm policy `svp-images-prov`, với attestation `provenance` và bốn
+  phép kiểm, mỗi phép một message: provenance ký đúng identity
   của nguồn, `builder.id` bằng `subject` của nguồn, `workflow.repository` là repo của nguồn, `workflow.ref` là `provenanceRef` của
   nguồn (`refs/heads/main`); áp như nhau cho mọi nguồn. Chỉ bật bằng overlay `envs/<env>/svp-policy.yaml` của repo `svp-gitops` (đường GitOps), chứa đúng
   `imageVerification:` + `requireProvenance: true|false` (nội dung khác thì `verify-release.sh`, `values-check.sh`, `gitops.sh`
@@ -153,14 +157,14 @@ REDIRECTION:'.metadata.annotations.ambient\.istio\.io/redirection'`; quy trình 
   `workflow`, `gitCommit` như trước), bản đang chạy ở stg, prd còn định dạng cũ (`.sig`, `.att`). Kyverno chọn định dạng theo từng image
   nên cùng policy, cùng message nhận cả hai, không khai gì thêm; một digest không bao giờ mang cả hai (có một bundle thì Kyverno và cosign
   chỉ đọc bundle). Nhánh định dạng cũ (policy, `verify-release.sh`, rescan) bỏ khi `envs/*/images/` của `svp-gitops` không còn digest định
-  dạng cũ. Xác minh bundle chậm hơn (CLI không cache 36–46 s so với 14–16 s) mà `timeoutSeconds` của policy là 30: admission thật của
-  bản phát hành bundle đầu chưa đo, **kiểm sau push** ở lượt `verify.yml` `gitops` đầu tiên sau khi bản đó promote stg (hạn 20 s lần
-  không cache, ADR-0040 mục 6).
+  dạng cũ. Xác minh bundle chậm hơn định dạng cũ (mỗi lần xác minh đọc lại mọi bundle của digest) mà `timeoutSeconds` của mỗi policy là
+  30: chữ ký, `vuln`, provenance nằm ở ba policy, mỗi cái một webhook gọi song song, để lần không cache dưới 20 s (ADR-0040 mục 6; số đo ở
+  ADR-0090).
 - **Value theo nền tảng của `svp-policy`** ([ADR-0062](../adr/0062-ecr-registry-ci-oidc.md) §8, §9; giải thích ở
   [`delivery.md`](../explanation/delivery.md#image-bên-thứ-ba-trên-eks)): `releaseRegistry` (mặc định
-  `ghcr.io/anhnvcoder`) thay host và owner của mọi `imagePrefix` khi render, nên glob và phép 1 của `svp-images` khớp
+  `ghcr.io/anhnvcoder`) thay host và owner của mọi `imagePrefix` khi render, nên glob và phép 1 của ba policy khớp
   image ở registry khác mà `sources.json` vẫn giữ GHCR; `registryCredentials` (mặc định `{}`) thành `spec.credentials`
-  của `svp-images` (`{providers: [amazon]}` để Kyverno đăng nhập ECR); `registryMirror.rules` (danh sách `{from, to}`,
+  của mỗi policy `svp-images-*` (`{providers: [amazon]}` để Kyverno đăng nhập ECR); `registryMirror.rules` (danh sách `{from, to}`,
   cả hai kết thúc `/`; mặc định rỗng, không render gì) sinh `MutatingPolicy` `svp-registry-mirror` đổi tham chiếu image
   lúc tạo Pod, tiền tố dài nhất trước, chuẩn hoá Docker Hub. k3d giữ cả ba mặc định, render như cũ; EKS đặt chúng ở
   `platforms/eks/svp-policy.values.tpl` của `svp-gitops` từ `cluster.ecrRegistry`. Test:
@@ -356,23 +360,28 @@ REDIRECTION:'.metadata.annotations.ambient\.istio\.io/redirection'`; quy trình 
   bốn biến thành values Chainsaw `unsigned`, `vulnerable`, `noProvenance`, `enforceTmp`; ảnh `drill-unsigned`, `drill-no-provenance` không
   truyền thì `run.sh` tra trên GHCR một lần cho mọi ca, tra lỗi thì để trống và in lý do; `vulnerable` không bao giờ tự tra;
   ba biến digest nhận `<imagePrefix><tên>@sha256:…` với `<tên>` thuộc `services` hay `drillImages` của nguồn có prefix đó, như phép 1
-  của policy, cosign đọc bằng identity của nguồn có prefix đó như Kyverno chọn attestor): policy Kyverno của `svp`, mỗi ca
-  một dòng PASS/FAIL/SKIP và chỉ PASS khi đúng message của rule cần từ chối; pod gửi bằng `--dry-run=server` (trừ ca b là
+  của policy, cosign đọc bằng identity của nguồn có prefix đó như Kyverno chọn attestor): các policy Kyverno của `svp`, mỗi ca
+  một dòng PASS/FAIL/SKIP và chỉ PASS khi đúng message của rule cần từ chối (API server trả lời từ chối đến trước, nên ca cần một
+  rule mà policy khác cũng từ chối thì chạy dưới bản sao tạm ở namespace `default`); pod gửi bằng `--dry-run=server` (trừ ca b là
   Deployment thật, xoá sau). Ca: (a) bản phát hành đã ký, sạch được nhận, hai lần liền (lần hai từ cache); (b)
-  `drill-unsigned` bị từ chối vì thiếu chữ ký (mặc định tự lấy digest mới nhất của `<imagePrefix của backend>drill-unsigned`,
-  ẩn danh, `SUPPLYCHAIN_UNSIGNED=<digest>` ghi đè, không tìm thấy thì SKIP; không dùng manifest con của một bản phát hành đã ký: với
-  bundle, attestation của bản đó trỏ cả tới từng manifest con và Kyverno tính là chữ ký, nên manifest con qua phép chữ ký và bị từ chối
-  ở phép `vuln`); (c) `drill-vulnerable` bị từ chối vì CRITICAL, ca này tự đọc
+  `drill-unsigned` trong Deployment ở `default` dưới bản sao tạm chỉ `-sig` `svp-drill-only-sig` (nhãn `svp-drill=supplychain-sig`)
+  bị từ chối vì thiếu chữ ký, ca đọc event `FailedCreate` tới 90 s tới khi gặp message đó (mặc định tự lấy digest mới nhất của
+  `<imagePrefix của backend>drill-unsigned`, ẩn danh, `SUPPLYCHAIN_UNSIGNED=<digest>` ghi đè, không tìm thấy thì SKIP; không dùng
+  manifest con của một bản phát hành đã ký: với bundle, attestation của bản đó trỏ cả tới từng manifest con và Kyverno tính là chữ ký,
+  nên manifest con qua phép chữ ký và bị từ chối ở phép `vuln`); (c) `drill-vulnerable` bị từ chối vì CRITICAL dưới bản sao tạm không
+  provenance `svp-drill-critical-*` (pod ở namespace `default`, nhãn `svp-drill=supplychain-critical`; `-prov` cũng từ chối image diễn
+  tập nên dưới policy của `svp` message CRITICAL không chắc hiện ra), ca này tự đọc
   `scanFinishedOn` bằng cosign và FAIL khi quá 72 giờ, nên chạy trong 72 giờ sau khi dispatch image diễn tập (`gh workflow
   run images.yml --ref main -f drill=true`, người học chạy); (d) image registry k3d và Docker Hub bị từ chối vì prefix,
-  mỗi lần dưới 1 s; (e) image không digest; (f) attestation quá hạn (policy tạm tuổi tối đa 5 s); (g) admission
+  mỗi lần dưới 1 s; (e) image không digest; (f) attestation quá hạn (bản sao tạm `svp-drill-stale-*` tuổi tối đa 5 s); (g) admission
   controller không lịch được: pod `svp` bị từ chối, pod ở namespace thử `svp-probe` được nhận; (h) ephemeral container
   chưa ký (ảnh của (b); không có thì image registry k3d, từ chối vì prefix) bị từ chối, đã ký được nhận; (i) UPDATE image
-  chưa ký bị từ chối; (k) đường keyless với image công khai của nhà cung cấp khác (đúng identity nhận, sai identity từ chối;
+  chưa ký bị từ chối (nửa từ chối của (h) và (i): pod ở `default` chạy image của container đầu của một pod `svp`, dưới bản sao `-sig`
+  như (b)); (k) đường keyless với image công khai của nhà cung cấp khác (đúng identity nhận, sai identity từ chối;
   chỉ trên dev); (l) image diễn tập `drill-no-provenance` (bản build sạch như `drill-unsigned`, ký và attest `vuln` (bundle) như bản phát hành, không attest provenance; [ADR-0036](../adr/0036-repo-rename.md) §6) bị từ
-  chối đúng message của phép provenance, chỉ khi policy đang chạy kiểm provenance (có attestation `provenance`), không thì SKIP "policy
-  off"; mặc định tự lấy digest mới nhất của `<imagePrefix của backend>drill-no-provenance` (ẩn danh),
-  `SUPPLYCHAIN_NO_PROVENANCE=<digest>` ghi đè, `none` làm ca SKIP; trước khi gửi pod, cosign (ẩn danh) kiểm image có chữ ký, đúng một
+  chối đúng message của phép provenance, chỉ khi cluster có policy `svp-images-prov`, không thì SKIP "policy off"; mặc định tự lấy digest
+  mới nhất của `<imagePrefix của backend>drill-no-provenance` (ẩn danh), `SUPPLYCHAIN_NO_PROVENANCE=<digest>` ghi đè, `none` làm ca SKIP;
+  trước khi gửi pod, cosign (ẩn danh) kiểm image có chữ ký, đúng một
   `vuln` hai nền tảng không CRITICAL trong tuổi tối đa và không có provenance, không tìm thấy hay thiếu một điều thì FAIL kèm lệnh dispatch
   `gh workflow run images.yml --ref main -f drill=true` (người học chạy, trong 72 giờ trước lượt diễn tập); ca (a), (c), (f), (l) đọc
   được image bundle lẫn định dạng cũ bằng cùng lệnh cosign, Kyverno trả cùng message cho cả hai (với bundle, ca (c) đọc `vuln`

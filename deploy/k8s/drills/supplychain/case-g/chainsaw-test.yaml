@@ -3,7 +3,7 @@
 # the webhook's scope) is admitted. Not by scaling to 0: Kyverno v1.19.1 then deletes all its webhook configurations
 # (IsGoingDown, pkg/utils/runtime/utils.go), so every pod would pass.
 
-# Afterwards, also when a step failed, the Deployment is put back and ready and the policy's webhooks are as before. On
+# Afterwards, also when a step failed, the Deployment is put back and ready and the policies' webhooks are as before. On
 # the GitOps cluster the automated sync of Argo CD is turned off first (svp-root, then kyverno) so it does not undo the
 # change, and put back kyverno first. The image sent is the signed release a pod of svp runs, else the local registry's.
 
@@ -17,14 +17,14 @@ metadata:
 spec:
   description: (g) with the admission controller down, pods of svp are refused (fail closed), pods outside its scope admitted, and Kyverno comes back with the same webhooks
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
-  # on the dev path k needs the policy in Audit, before any case puts it in Enforce. Still one test at a time:
+  # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
   concurrent: true
   # Namespace svp exists: Chainsaw neither creates nor deletes it.
   namespace: svp
   steps:
   - name: g-setup
-    description: (g) Chainsaw on k3d-svp, the policy ready, its webhooks noted; on the dev path the policy in Enforce for the case (enforceTmp)
+    description: (g) Chainsaw on k3d-svp, the policies ready, their webhooks noted; on the dev path the policies in Enforce for the case (enforceTmp)
     try:
     - script:
         shell: bash
@@ -204,7 +204,7 @@ spec:
           [ -n "$(st parked)" ] || exit 0
           if (unpark); then
             rm -f "$state/parked"
-            ok "(g) deployment kyverno/$admission back as it was and ready, policy $policy ready"
+            ok "(g) deployment kyverno/$admission back as it was and ready, policies $(policies | paste -sd ' ' -) ready"
           else
             echo "FAIL  (g) put deployment kyverno/$admission back: remove nodeSelector svp-drill-supplychain and set spec.strategy to $(st strategy) (make k8s-up on the dev path)" >&2
             exit 1
@@ -220,7 +220,7 @@ spec:
             exit 1
           }
   - name: g-webhooks-back
-    description: (g) the policy's webhooks after Kyverno came back match the snapshot before it went down
+    description: (g) the image policies' webhooks after Kyverno came back match the snapshot before it went down
     try:
     - continueOnError: true
       script:
@@ -231,9 +231,9 @@ spec:
           before=$(st webhooks-before)
           after=$(webhooks) || after=
           if [[ -n $before && $after == "$before" ]]; then
-            result PASS "the policy's webhooks after Kyverno came back match the snapshot before (selectors, failurePolicy, rules)"
+            result PASS "the image policies' webhooks after Kyverno came back match the snapshot before (selectors, failurePolicy, rules)"
           else
-            result FAIL "the policy's webhooks after Kyverno came back match the snapshot before (before: $before; after: $after)"
+            result FAIL "the image policies' webhooks after Kyverno came back match the snapshot before (before: $before; after: $after)"
           fi
           finish
         check:

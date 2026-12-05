@@ -348,6 +348,8 @@ jobs:
       - run: make helm-check
       # Release sources table rules and lookups: no network.
       - run: deploy/ci/sources-test.sh
+      # The image policies of chart svp-policy: each check in exactly one policy, the spec they share alike; no network.
+      - run: deploy/ci/svp-policy-test.sh
       - run: deploy/ci/registry-mirror-test.sh
       - run: deploy/ci/image-list-test.sh
       # Negative render cases and conftest policies of svp-gitops check: stops before network.

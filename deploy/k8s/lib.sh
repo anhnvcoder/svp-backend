@@ -662,21 +662,23 @@ argocd_root_telegram() {
   }'
 }
 
-# image_policy_ready NAME [FAILURE_POLICY]: true when Kyverno has compiled ImageValidatingPolicy NAME and
-# kyverno-resource-validating-webhook-cfg holds a webhook for it: one of the policy's failurePolicy (FAILURE_POLICY when
-# given), objectSelector and rules whose namespaceSelector carries the policy's match on namespace svp. The webhook is
-# found by what it selects, not by its name, which is Kyverno's to change.
+# image_policy_ready NAME [FAILURE_POLICY [NAMESPACE]]: true when Kyverno has compiled ImageValidatingPolicy NAME and
+# registered its own webhook ivpol.validate.kyverno.svc-<fail|ignore>-finegrained-NAME (a policy with a timeoutSeconds
+# gets one) of its failurePolicy (or FAILURE_POLICY), objectSelector and pods of namespace NAMESPACE (default svp).
+# Matched by name too: the policies of chart svp-policy share every selector, so a match by selector could be another's.
 image_policy_ready() {
-  local name=$1 want=${2:-} pol
+  local name=$1 want=${2:-} ns=${3:-svp} pol
   pol=$(kc get imagevalidatingpolicies.policies.kyverno.io "$name" -o json 2>/dev/null) || return 1
   [ "$(jq -r '.status.conditionStatus.ready // false' <<<"$pol")" = true ] || return 1
   [ -n "$want" ] || want=$(jq -r '.spec.failurePolicy // "Fail"' <<<"$pol")
   kc get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o json 2>/dev/null |
-    jq -e --arg want "$want" --argjson sel "$(jq -c '.spec.matchConstraints.objectSelector // {}' <<<"$pol")" '
-      [.webhooks[] | select(.name | startswith("ivpol."))
+    jq -e --arg want "$want" --arg name "$name" --arg ns "$ns" \
+      --argjson sel "$(jq -c '.spec.matchConstraints.objectSelector // {}' <<<"$pol")" '
+      [.webhooks[]
+        | select(.name == "ivpol.validate.kyverno.svc-" + ($want | ascii_downcase) + "-finegrained-" + $name)
         | select(.failurePolicy == $want and (.objectSelector // {}) == $sel)
         | select(any(.rules[]?; .resources | index("pods")))
-        | select((.namespaceSelector.matchLabels // {})["kubernetes.io/metadata.name"] == "svp")] | length > 0' >/dev/null
+        | select((.namespaceSelector.matchLabels // {})["kubernetes.io/metadata.name"] == $ns)] | length > 0' >/dev/null
 }
 
 # workload_kind NAMESPACE NAME: rollout when NAME is an Argo Rollouts Rollout (a release with canary set, which chart

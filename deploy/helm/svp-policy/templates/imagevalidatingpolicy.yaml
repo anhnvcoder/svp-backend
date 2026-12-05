@@ -1,7 +1,8 @@
 {{- /* Each release source of files/sources.json has its own image prefix and attestor; an image is checked only
-against the source whose prefix it is under. Six checks in order (image form, signature, vuln attestation,
-platforms, no CRITICAL, scan age), four more with requireProvenance. Sigstore bundles and cosign's older format
-are both read; the older is admitted while a release of envs/stg or envs/prd of svp-gitops carries it. */}}
+against the source whose prefix it is under. One policy per thing verified: <name>-sig (image form, signature),
+<name>-vuln (vuln attestation, platforms, no CRITICAL, scan age), <name>-prov with requireProvenance (four checks).
+Sigstore bundles and cosign's older format are both read; the older is admitted while a release of envs/stg or
+envs/prd of svp-gitops carries it. */}}
 
 {{- /* svp-policy.pick: a CEL expression, the string KEY of the source whose imagePrefix image VAR starts with ('' for
 none), from a dict of sources (the validated list), key and var. */}}
@@ -125,10 +126,16 @@ still pin an older commit whose table has such sources, which the scripts read a
 {{- $allowed = append $allowed (printf "%s(%s)" (regexQuoteMeta $s.imagePrefix) (join "|" $quoted)) }}
 {{- $allowedText = append $allowedText (printf "%s%s{%s}" $s.imagePrefix "" (join ", " (concat $s.services $s.drillImages))) }}
 {{- end }}
+{{- $parts := list "sig" "vuln" }}
+{{- if $iv.requireProvenance }}
+{{- $parts = append $parts "prov" }}
+{{- end }}
+{{- range $part := $parts }}
+---
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
 metadata:
-  name: {{ .Values.name }}
+  name: {{ $.Values.name }}-{{ $part }}
 spec:
   {{- if eq $iv.mode "Enforce" }}
   validationActions: [Deny]
@@ -140,15 +147,9 @@ spec:
   failurePolicy: Ignore
   {{- end }}
   # 30 s, the most the API server allows (Kyverno's default is 10): an uncached verification reaches Sigstore's TUF and
-  # GHCR (Rekor is not called: the transparency log proof is checked offline), and a single signature took 6-8 s on the
-  # lab's cluster (older format; the CLI, with no cache, took 36-46 s for Sigstore bundles against 14-16 s); each
-  {{- if $iv.requireProvenance }}
-  # image is verified three times (signature, vuln attestation, provenance attestation), so three uncached 6-8 s
-  # verifications come close to the limit (not measured yet with provenance). Under Enforce a webhook call that times
-  # out refuses the pod.
-  {{- else }}
-  # image is verified twice (signature, then vuln attestation). Under Enforce a webhook call that times out refuses the pod.
-  {{- end }}
+  # GHCR (Rekor is not called: the transparency log proof is checked offline), about 14 s from the lab's machine. Each
+  # policy verifies one thing and has a webhook of its own, which the API server calls in parallel, so a pod waits for
+  # the slowest policy, not for their sum. Under Enforce a webhook call that times out refuses the pod.
   webhookConfiguration:
     timeoutSeconds: 30
   evaluation:
@@ -167,7 +168,7 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ $iv.namespace }}
-    {{- with .Values.objectSelector }}
+    {{- with $.Values.objectSelector }}
     objectSelector:
       {{- toYaml . | nindent 6 }}
     {{- end }}
@@ -193,7 +194,7 @@ spec:
     mutateDigest: false
     verifyDigest: true
     required: true
-  {{- with .Values.registryCredentials }}
+  {{- with $.Values.registryCredentials }}
   credentials:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -207,16 +208,19 @@ spec:
             - issuer: {{ .issuer | quote }}
               subject: {{ .subject | quote }}
     {{- end }}
+  {{- if eq $part "vuln" }}
   attestations:
     - name: vuln
       intoto:
         type: https://cosign.sigstore.dev/attestation/vuln/v1
-    {{- if $iv.requireProvenance }}
+  {{- else if eq $part "prov" }}
+  attestations:
     - name: provenance
       intoto:
         type: https://slsa.dev/provenance/v1
-    {{- end }}
+  {{- end }}
   variables:
+    {{- if eq $part "sig" }}
     # Every image of the pod, whatever its registry: what the first check (image form) reads.
     - name: podImages
       expression: >-
@@ -226,12 +230,15 @@ spec:
     - name: foreign
       expression: >-
         variables.podImages.filter(i, !i.matches({{ printf "r'^(%s)(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'" (join "|" $allowed) }}))
+    {{- end }}
     # The images matchImageReferences selects (a published name under its source's prefix), the ones Kyverno verifies.
     - name: matched
       expression: images.containers + images.initContainers + images.ephemeralContainers
+    {{- if eq $part "sig" }}
     - name: unsigned
       expression: >-
         variables.matched.filter(i, {{ include "svp-policy.any" (dict "sources" $sources "expr" "verifyImageSignatures(i, [ATTESTOR]) == 0") }})
+    {{- else if eq $part "vuln" }}
     - name: unattested
       expression: >-
         variables.matched.filter(i, {{ include "svp-policy.any" (dict "sources" $sources "expr" "verifyAttestationSignatures(i, attestations.vuln, [ATTESTOR]) == 0") }})
@@ -253,7 +260,7 @@ spec:
       expression: >-
         variables.matched.filter(i,
           time.now() - timestamp(extractPayload(i, attestations.vuln).predicate.metadata.scanFinishedOn) > duration('{{ $iv.maxAttestationAge }}'))
-    {{- if $iv.requireProvenance }}
+    {{- else }}
     - name: unproven
       expression: >-
         variables.matched.filter(i, {{ include "svp-policy.any" (dict "sources" $sources "expr" "verifyAttestationSignatures(i, attestations.provenance, [ATTESTOR]) == 0") }})
@@ -271,6 +278,7 @@ spec:
           extractPayload(i, attestations.provenance).?predicate.?buildDefinition.?externalParameters.?workflow.?ref.orValue('') != {{ include "svp-policy.pick" (dict "sources" $sources "key" "provenanceRef" "var" "i") }})
     {{- end }}
   validations:
+    {{- if eq $part "sig" }}
     - expression: size(variables.foreign) == 0
       messageExpression: >-
         'image not allowed in namespace {{ $iv.namespace }}, which runs only <name>@sha256:<digest> of a release source, <name> one of {{ join "; " $allowedText }}: ' + variables.foreign.join(', ')
@@ -280,6 +288,7 @@ spec:
         {{ include "svp-policy.pick" (dict "sources" $sources "key" "name" "var" "i") }} + ', subject ' +
         {{ include "svp-policy.pick" (dict "sources" $sources "key" "subject" "var" "i") }} + ', issuer ' +
         {{ include "svp-policy.pick" (dict "sources" $sources "key" "issuer" "var" "i") }} + ')').join(', ')
+    {{- else if eq $part "vuln" }}
     - expression: size(variables.unattested) == 0
       messageExpression: >-
         'image without a vuln attestation signed by the workflow of its source: ' + variables.unattested.map(i, i + ' (source ' +
@@ -294,7 +303,7 @@ spec:
     - expression: size(variables.stale) == 0
       messageExpression: >-
         'vuln attestation older than {{ $iv.maxAttestationAge }} (scanFinishedOn): ' + variables.stale.join(', ')
-    {{- if $iv.requireProvenance }}
+    {{- else }}
     - expression: size(variables.unproven) == 0
       messageExpression: >-
         'image without a provenance attestation signed by the workflow of its source: ' + variables.unproven.map(i, i + ' (source ' +
@@ -313,3 +322,4 @@ spec:
         'provenance workflow ref is not the ref of its source: ' + variables.wrongRef.map(i, i + ' (want ' +
         {{ include "svp-policy.pick" (dict "sources" $sources "key" "provenanceRef" "var" "i") }} + ')').join(', ')
     {{- end }}
+{{- end }}

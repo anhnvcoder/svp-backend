@@ -81,7 +81,7 @@ KUBECONFORM_IMAGE := ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa642530
 # The Kyverno CLI is the minor of the Kyverno the clusters run (chart kyverno of argocd/apps/components.json in
 # svp-gitops), so it reads the policies as admission would; no cluster, no network.
 # renovate: datasource=docker depName=ghcr.io/kyverno/kyverno-cli
-KYVERNO_CLI_IMAGE := ghcr.io/kyverno/kyverno-cli:v1.19.1@sha256:ced7b2be0b04250cabfe695f15307f69eb715fe23234816388af4f3812915b2a
+KYVERNO_CLI_IMAGE := ghcr.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c
 # oasdiff compares the spec of a pull request with its base (make api-contract-check), ORAS pushes a new version to
 # GHCR as an OCI artifact on main (deploy/ci/contract.sh); no GitHub Action of either is used.
 # renovate: datasource=docker depName=tufin/oasdiff

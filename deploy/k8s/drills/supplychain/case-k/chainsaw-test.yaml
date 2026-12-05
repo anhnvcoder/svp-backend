@@ -3,8 +3,8 @@
 # the right subject and one with a wrong one (the same workflow on refs/heads/main): the image is admitted by the first,
 # refused by the second. Both are gone before the test ends, also when a step fails.
 
-# Runs only while svp-images is in Audit (the dev path, with enforceTmp), since Enforce refuses that image by its
-# prefix: SKIP on a policy in Enforce.
+# Runs only while the policies of chart svp-policy are in Audit (the dev path, with enforceTmp), since Enforce refuses
+# that image by its prefix: SKIP on policies in Enforce.
 
 # Helpers, inputs and the verdict lines: ../lib.sh.
 apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -23,7 +23,7 @@ spec:
   namespace: svp
   steps:
   - name: k-setup
-    description: (k) Chainsaw on k3d-svp, the policy ready, its webhooks noted; the case runs with the policy in Audit (the dev path, enforceTmp)
+    description: (k) Chainsaw on k3d-svp, the policies ready, their webhooks noted; the case runs with the policies in Audit (the dev path, enforceTmp)
     try:
     - script:
         shell: bash
@@ -44,7 +44,7 @@ spec:
           . ../lib.sh
           preflight
           if [ "$(st mode)" = Deny ]; then
-            skip "the policy is in Enforce, which refuses a vendor's image by its prefix; case a shows the keyless path with the project's own identity"
+            skip "the policies are in Enforce, which refuse a vendor's image by its prefix; case a shows the keyless path with the project's own identity"
           else
             enforce_tmp_allowed
           fi
@@ -96,7 +96,7 @@ spec:
                   resources: [pods]
             matchImageReferences:
               - glob: "ghcr.io/cloudnative-pg/cloudnative-pg*"
-            # As svp-images: a verification Kyverno has not cached can take most of the default 10 s.
+            # As chart svp-policy's: a verification Kyverno has not cached can take most of the default 10 s.
             webhookConfiguration:
               timeoutSeconds: 30
             validationConfigurations:
@@ -114,7 +114,7 @@ spec:
               - expression: (images.containers + images.initContainers).all(i, verifyImageSignatures(i, [attestors.vendor]) > 0)
                 message: no keyless signature by $subject
           EOF
-            apply_policy "svp-drill-keyless-$which" "$work/policy.yaml"
+            apply_policy "$work/policy.yaml"
           done
           ok "(k) temporary policies svp-drill-keyless-right and svp-drill-keyless-wrong ready"
     cleanup:

@@ -277,14 +277,15 @@ giữ nguyên.
 
 ## 6. Kyverno chặn image lạ
 
-Chart `svp-policy` (wave 3) cài một policy cho namespace `svp`:
+Chart `svp-policy` (wave 3) cài ba policy cho namespace `svp`, mỗi policy kiểm một phần và có webhook riêng:
 
 ```sh
 kubectl --context k3d-svp get imagevalidatingpolicies,mutatingpolicies,validatingpolicies,clusterpolicies
 ```
 
-Bạn sẽ thấy một dòng `imagevalidatingpolicy.policies.kyverno.io/svp-images … true` (kèm cảnh báo `ClusterPolicy is deprecated` của
-API cũ mà lệnh liệt kê). Policy ở chế độ Enforce nên vi phạm bị từ chối ngay, không ghi `PolicyReport`:
+Bạn sẽ thấy ba dòng `imagevalidatingpolicy.policies.kyverno.io/…` `true` (kèm cảnh báo `ClusterPolicy is deprecated` của API cũ mà
+lệnh liệt kê): `svp-images-sig` (prefix, digest, chữ ký), `svp-images-vuln` (attestation `vuln`) và `svp-images-prov` (provenance, vì
+overlay stg bật `requireProvenance`). Policy ở chế độ Enforce nên vi phạm bị từ chối ngay, không ghi `PolicyReport`:
 
 ```sh
 kubectl --context k3d-svp -n svp get policyreports
@@ -300,13 +301,13 @@ kubectl --context k3d-svp -n svp run kyverno-probe --dry-run=server --image=dock
 Bạn sẽ thấy lệnh exit 1 với:
 
 ```text
-Error from server: admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-svp-images" denied the request: Policy svp-images failed: image not allowed in namespace svp, which runs only <name>@sha256:<digest> of a release source, <name> one of ghcr.io/anhnvcoder/svp-backend/{gateway, user-service, …}; ghcr.io/anhnvcoder/svp-frontend/{web}: docker.io/library/busybox:1.37
+Error from server: admission webhook "ivpol.validate.kyverno.svc-fail-finegrained-svp-images-sig" denied the request: Policy svp-images-sig failed: image not allowed in namespace svp, which runs only <name>@sha256:<digest> of a release source, <name> one of ghcr.io/anhnvcoder/svp-backend/{gateway, user-service, …}; ghcr.io/anhnvcoder/svp-frontend/{web}: docker.io/library/busybox:1.37
 ```
 
-Webhook có `failurePolicy: Fail`: Kyverno không trả lời kịp thì pod mới của `svp` cũng bị từ chối. Trên máy 16 GB, khi CPU
-bận (cluster đang dựng, hay KEDA nâng `media-worker` lúc smoke ở bước 9 chạy transcode), ReplicaSet có thể ghi `FailedCreate … failed
-calling webhook "ivpol.validate.kyverno.svc-fail-finegrained-svp-images" … context deadline exceeded`: controller thử lại, pod lên vài
-phút sau, trong lúc đó Application `media-worker` `Progressing`. Đọc bằng `kubectl --context k3d-svp -n svp describe rs <tên>`.
+Busybox nằm ngoài mọi nguồn phát hành nên chỉ `svp-images-sig` từ chối. Image vi phạm nhiều policy thì message là của policy từ chối
+trước, vì API server gọi ba webhook song song. Mỗi webhook có `failurePolicy: Fail`, hạn 30 s: Kyverno không trả lời kịp thì pod mới của
+`svp` bị từ chối. Pod đầu của một image (và mọi image sau khi Kyverno restart) chờ một lần xác minh chưa có cache, khoảng 11–18 s trên
+máy lab tới GHCR; các lần sau trúng cache, dưới 2 s. Lý do và số đo: [ADR-0090](../adr/0090-image-policy-split.md).
 Policy và nguồn phát hành: [`reference/k8s.md`](../reference/k8s.md#kyverno-và-nguồn-phát-hành).
 
 ## 7. Mesh: Istio ambient

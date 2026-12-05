@@ -30,7 +30,7 @@ metadata:
   name: svp-registry-mirror
 spec:
   # Kyverno down: pods are created with their images unchanged and pull from the upstream registry. Namespace svp still
-  # admits only the images svp-images verifies, whose webhook fails closed.
+  # admits only the images the svp-images-* policies verify, whose webhooks fail closed.
   failurePolicy: Ignore
   # Pods only, never their controllers: a Deployment rewritten in the cluster would differ from git for Argo CD.
   autogen:

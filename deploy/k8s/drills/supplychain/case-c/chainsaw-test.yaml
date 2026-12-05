@@ -1,7 +1,12 @@
 # Supply chain drill, case c: value vulnerable (drill-vulnerable, signed and attested with CRITICAL vulnerabilities) as
-# a dry run of a pod of svp: refused with the CRITICAL rule's message. CRITICAL is checked before the age, so that
+# a dry run of a pod: refused with the CRITICAL rule's message. CRITICAL is checked before the age, so that
 # message cannot show the age rule holds: the case reads scanFinishedOn of the vuln attestation itself and fails,
 # sending no pod, when it is older than the policy's maximum age. SKIP when value vulnerable is not given.
+
+# A drill image has no build provenance: a policy -prov refuses it too, and the API server returns whichever refusal
+# comes first. So the pod goes under a temporary copy without -prov (svp-drill-critical-*: mode Enforce, only pods of
+# namespace default labelled svp-drill=supplychain-critical; the cluster's own select svp only), whose one refusal is
+# the CRITICAL rule's. The copies and their webhooks are gone before the test ends, also when a step fails.
 
 # Helpers, inputs and the verdict lines: ../lib.sh.
 apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -11,16 +16,16 @@ metadata:
   labels:
     drill: supplychain
 spec:
-  description: (c) an image attested with CRITICAL vulnerabilities, scanned within the maximum age, is refused by the CRITICAL rule
+  description: (c) a copy of the policies without provenance refuses an image attested with CRITICAL vulnerabilities, scanned within the maximum age, by the CRITICAL rule
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
-  # on the dev path k needs the policy in Audit, before any case puts it in Enforce. Still one test at a time:
+  # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
   concurrent: true
   # Namespace svp exists: Chainsaw neither creates nor deletes it.
   namespace: svp
   steps:
   - name: c-setup
-    description: (c) Chainsaw on k3d-svp, the policy ready, its webhooks noted; on the dev path the policy in Enforce for the case (enforceTmp)
+    description: (c) Chainsaw on k3d-svp, the policies ready, their webhooks noted; on the dev path the policies in Enforce for the case (enforceTmp)
     try:
     - script:
         shell: bash
@@ -56,11 +61,10 @@ spec:
         content: |
           . ../lib.sh
           webhooks_back
-  - name: c-critical
-    description: (c) the vuln attestation of value vulnerable scanned within the maximum age, then the image refused for CRITICAL
+  - name: c-critical-policy
+    description: (c) the vuln attestation of value vulnerable scanned within the maximum age; temporary policies svp-drill-critical-* (no provenance, pods of namespace default labelled svp-drill=supplychain-critical) ready with their webhooks
     try:
-    - continueOnError: true
-      script:
+    - script:
         shell: bash
         timeout: 5m
         env: *env
@@ -88,10 +92,39 @@ spec:
           elif ((age > max_age_s)); then
             result FAIL "$vulnerable: its vuln attestation was scanned at $scanned, more than $max_age ago, so a refusal for CRITICAL would not show the age rule holds; build the drill images again ($rebuild) and once that run is green run this with SUPPLYCHAIN_VULNERABLE set to the digest it pushed for drill-vulnerable"
           else
-            dry_run drill-supplychain-c svp "$vulnerable"
-            refused "vuln attestation reports a CRITICAL vulnerability" "$vulnerable (scanned at $scanned, within $max_age)"
+            hc template svp-drill-critical "$repo_root/deploy/helm/svp-policy" --set imageVerification.mode=Enforce \
+              --set imageVerification.requireProvenance=false --set imageVerification.namespace=default \
+              --set name=svp-drill-critical \
+              --set-json 'objectSelector={"matchLabels":{"svp-drill":"supplychain-critical"}}' >"$work/policy.yaml" ||
+              fail "render chart svp-policy as svp-drill-critical"
+            apply_policy "$work/policy.yaml" default
+            st_set scanned "$scanned"
+            ok "(c) $vulnerable has a vuln attestation scanned at $scanned, within $max_age; temporary policies svp-drill-critical-* ready"
           fi
+          finish
+    cleanup:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          delete_temp_policies
+  - name: c-critical
+    description: (c) value vulnerable in a pod of namespace default labelled svp-drill=supplychain-critical refused by the CRITICAL rule of the copy
+    try:
+    - continueOnError: true
+      script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          not_skipped "value vulnerable under the copy without provenance" || exit 0
+          dry_run drill-supplychain-c default "$VULNERABLE" supplychain-critical
+          refused "vuln attestation reports a CRITICAL vulnerability" \
+            "$VULNERABLE in namespace default (scanned at $(st scanned), within $max_age)"
           finish
         check:
           ($error == null): true
-          (contains($stdout, 'PASS  (c) ') || contains($stdout, 'SKIP  (c) ')): true
+          (contains($stdout, 'PASS  (c) ') || contains($stdout, 'not run, the case is SKIP above')): true

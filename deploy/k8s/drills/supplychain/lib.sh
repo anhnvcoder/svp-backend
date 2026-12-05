@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Helpers of the supply chain drill (case-*/chainsaw-test.yaml): the image policy svp-images of namespace svp (chart
-# deploy/helm/svp-policy) on cluster svp. A script step sources it from the test's folder (`. ../lib.sh`) with CASE (the
+# Helpers of the supply chain drill (case-*/chainsaw-test.yaml): the image policies of namespace svp on cluster svp
+# (chart deploy/helm/svp-policy). A script step sources it from the test's folder (`. ../lib.sh`) with CASE (the
 # case letter), CALLER_KUBECONFIG (chainsaw's KUBECONFIG; empty: ~/.kube/config; kubectl and helm name context k3d-svp,
 # not Chainsaw's copy of the cluster) and the Chainsaw values UNSIGNED, VULNERABLE, NO_PROVENANCE, ENFORCE_TMP.
 
@@ -30,6 +30,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 state=$repo_root/.k8s/drills/supplychain-state/case-$CASE
 
+# The value name of chart svp-policy: its policies are <policy>-sig, <policy>-vuln and, with requireProvenance,
+# <policy>-prov.
 policy=svp-images
 policy_values=$repo_root/deploy/helm/svp-policy/values.yaml
 admission=kyverno-admission-controller
@@ -164,13 +166,19 @@ admitted() {
   fi
 }
 
-# refused WANT WHAT [MAX_MS]: PASS when the request was refused with a message holding WANT (and, with MAX_MS, in less
-# than MAX_MS). The message of the rule that should refuse it, not any refusal.
+# refused WANT WHAT [MAX_MS]: PASS when the request was refused with a message holding WANT, or one line of WANT (and,
+# with MAX_MS, in less than MAX_MS). The message of a rule that should refuse it, not any refusal. One line per policy
+# that refuses the image: the API server calls their webhooks in parallel and returns the refusal that comes first.
 refused() {
+  local want sep="' or '" wants held=
+  while IFS= read -r want; do
+    [[ -z $want || $out != *"$want"* ]] || held=1
+  done <<<"$1"
+  wants=${1//$'\n'/$sep}
   if [[ $rc == 0 ]]; then
-    result FAIL "$2: refused with '$1' (it was admitted)" "$ms"
-  elif [[ $out != *"$1"* ]]; then
-    result FAIL "$2: refused with '$1' (got: $(reason))" "$ms"
+    result FAIL "$2: refused with '$wants' (it was admitted)" "$ms"
+  elif [[ -z $held ]]; then
+    result FAIL "$2: refused with '$wants' (got: $(reason))" "$ms"
   elif [[ -n ${3:-} ]] && ((ms >= $3)); then
     result FAIL "$2: refused within $3 ms (took $ms ms): $(reason)" "$ms"
   else
@@ -214,21 +222,24 @@ webhooks() {
 # webhooks_line JSON: the webhooks as one readable line (name, failurePolicy, namespaceSelector).
 webhooks_line() { jq -r 'map("\(.name) \(.failurePolicy) \(.namespaceSelector | tostring)") | join("; ")' <<<"$1"; }
 
-# policy_checks_provenance NAME: prints yes when ImageValidatingPolicy NAME has attestation provenance (chart svp-policy
-# rendered with requireProvenance), no otherwise.
-policy_checks_provenance() {
-  kc get imagevalidatingpolicies.policies.kyverno.io "$1" -o json |
-    jq -r 'if any(.spec.attestations[]?; .name == "provenance") then "yes" else "no" end'
+# running_policies: the policies of chart svp-policy on the cluster, one per line, sorted.
+running_policies() {
+  kc get imagevalidatingpolicies.policies.kyverno.io -o json | jq -r --arg p "$policy" '[.items[].metadata.name
+    | select(. == $p + "-sig" or . == $p + "-vuln" or . == $p + "-prov")] | sort[]'
 }
+
+# policies: the policies preflight found, one per line.
+policies() { st policies; }
 
 # policy_mode NAME: Deny or Audit, the validationActions of ImageValidatingPolicy NAME.
 policy_mode() { kc get imagevalidatingpolicies.policies.kyverno.io "$1" -o jsonpath='{.spec.validationActions[*]}'; }
 
 # preflight: the first step of every test. Chainsaw runs on context k3d-svp; the inputs are well formed; the state of
 # the test is made anew with the path (gitops when Argo CD's root Application svp-root exists, dev otherwise), the
-# mode of the policy, whether it checks provenance and its webhooks now (compared again by webhooks_back at the end).
+# policies (-prov only when the release checks provenance), their one mode and their webhooks now (compared again by
+# webhooks_back at the end).
 preflight() {
-  local k3d mode provenance hooks path=dev
+  local k3d found mode modes provenance=no hooks p path=dev
   k3d=$(kubectl config view --minify --context k3d-svp -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
   [ -n "$k3d" ] && [ "$chainsaw_server" = "$k3d" ] ||
     fail "chainsaw runs on ${chainsaw_server:-no cluster}, not on context k3d-svp (${k3d:-not in the kubeconfig}): run it with --kube-context k3d-svp"
@@ -236,26 +247,37 @@ preflight() {
   rm -rf "$state"
   mkdir -p "$state"
   if kc -n argocd get applications.argoproj.io svp-root >/dev/null 2>&1; then path=gitops; fi
-  mode=$(policy_mode "$policy") || fail "read ImageValidatingPolicy $policy (is Kyverno installed? make k8s-up)"
-  image_policy_ready "$policy" || fail "ImageValidatingPolicy $policy is not ready with its webhook"
-  provenance=$(policy_checks_provenance "$policy") || fail "read the attestations of ImageValidatingPolicy $policy"
+  found=$(running_policies) || fail "read the ImageValidatingPolicies (is Kyverno installed? make k8s-up)"
+  if ! grep -qx -- "$policy-sig" <<<"$found" || ! grep -qx -- "$policy-vuln" <<<"$found"; then
+    fail "ImageValidatingPolicies $policy-sig and $policy-vuln of chart svp-policy (got: ${found:-none}; make k8s-up)"
+  fi
+  modes=
+  for p in $found; do
+    image_policy_ready "$p" || fail "ImageValidatingPolicy $p is not ready with its webhook"
+    mode=$(policy_mode "$p") || fail "read the mode of ImageValidatingPolicy $p"
+    modes=$(printf '%s\n%s' "$modes" "$mode" | sed '/^$/d' | sort -u)
+  done
+  [[ $modes == Deny || $modes == Audit ]] ||
+    fail "the policies of chart svp-policy share one mode, Deny or Audit (got: $(paste -sd ' ' - <<<"$modes"))"
+  ! grep -qx -- "$policy-prov" <<<"$found" || provenance=yes
   hooks=$(webhooks) || fail "read Kyverno's webhook configuration kyverno-resource-validating-webhook-cfg"
   st_set path "$path"
-  st_set mode "$mode"
+  st_set policies "$found"
+  st_set mode "$modes"
   st_set provenance "$provenance"
   st_set webhooks-start "$hooks"
-  ok "($CASE) cluster on the $path path, policy $policy in ${mode:-?}, provenance checked: $provenance; its webhooks: $(webhooks_line "$hooks")"
+  ok "($CASE) cluster on the $path path, policies $(paste -sd ' ' - <<<"$found") in $modes, provenance checked: $provenance; their webhooks: $(webhooks_line "$hooks")"
 }
 
-# enforce_tmp_allowed: fails unless the policy may be put in Enforce for the case: the dev path, whose policy is in
-# Audit and refuses nothing, with enforceTmp.
+# enforce_tmp_allowed: fails unless the policies may be put in Enforce for the case: the dev path, whose policies are
+# in Audit and refuse nothing, with enforceTmp.
 enforce_tmp_allowed() {
   [[ $(st path) == dev && ${ENFORCE_TMP:-} =~ ^(1|true)$ ]] ||
-    fail "policy $policy is in $(st mode), which refuses nothing (the dev path's mode): run SUPPLYCHAIN_ENFORCE_TMP=1 make drill-k8s-supplychain, which switches release svp-policy to Enforce for each case and back to Audit at its end"
+    fail "the policies are in $(st mode), which refuses nothing (the dev path's mode): run SUPPLYCHAIN_ENFORCE_TMP=1 make drill-k8s-supplychain, which switches release svp-policy to Enforce for each case and back to Audit at its end"
 }
 
-# enforce_tmp_up: the policy in Enforce for the case. Nothing to do when it is (the GitOps path); on the dev path, with
-# enforceTmp, release svp-policy upgraded to Enforce, recorded first so that audit_back puts Audit back whatever
+# enforce_tmp_up: the policies in Enforce for the case. Nothing to do when they are (the GitOps path); on the dev path,
+# with enforceTmp, release svp-policy upgraded to Enforce, recorded first so that audit_back puts Audit back whatever
 # happens. Case k, which needs Audit, runs before every case that calls this: its test is the drill's one test that is
 # not concurrent, and Chainsaw runs those first.
 enforce_tmp_up() {
@@ -286,44 +308,56 @@ webhooks_back() {
   if [ -n "$start" ]; then
     now=$(webhooks 2>&1) || true
     if [[ $now == "$start" ]]; then
-      ok "($CASE) the policy's webhooks are as at the start of the case: $(webhooks_line "$start")"
+      ok "($CASE) the image policies' webhooks are as at the start of the case: $(webhooks_line "$start")"
     else
-      echo "FAIL  ($CASE) the policy's webhooks differ from the start of the case (start: $start; now: $now)" >&2
+      echo "FAIL  ($CASE) the image policies' webhooks differ from the start of the case (start: $start; now: $now)" >&2
       return 1
     fi
   fi
   rm -rf "$state"
 }
 
-# kyverno_up: the admission controller has its replica ready and policy svp-images is ready with its webhook.
+# kyverno_up: the admission controller has its replica ready and every policy preflight found is ready with its webhook.
 kyverno_up() {
+  local p
   kc -n kyverno rollout status deployment "$admission" --timeout=180s >/dev/null ||
     fail "deployment kyverno/$admission ready within 180s"
-  wait_until 120 "ImageValidatingPolicy $policy ready with its webhook" image_policy_ready "$policy"
+  for p in $(policies); do
+    wait_until 120 "ImageValidatingPolicy $p ready with its webhook" image_policy_ready "$p"
+  done
 }
 
 # set_mode MODE: release svp-policy upgraded with imageVerification.mode MODE (the dev path only), then waits until
-# Kyverno has the policy ready with the webhook of that failurePolicy.
+# Kyverno has every policy preflight found ready with the webhook of that failurePolicy. --reuse-values keeps the other
+# values of the running release (requireProvenance among them), which a plain --set would put back to the chart's.
 set_mode() {
-  local want=Ignore
+  local want=Ignore p
   [[ $1 == Enforce ]] && want=Fail
-  hc upgrade svp-policy "$repo_root/deploy/helm/svp-policy" --namespace kyverno \
+  hc upgrade svp-policy "$repo_root/deploy/helm/svp-policy" --namespace kyverno --reuse-values \
     --set "imageVerification.mode=$1" --wait --timeout 2m >/dev/null || fail "upgrade release svp-policy to $1"
-  wait_until 120 "ImageValidatingPolicy $policy ready in $1 with a webhook of failurePolicy $want" \
-    image_policy_ready "$policy" "$want"
+  for p in $(policies); do
+    wait_until 120 "ImageValidatingPolicy $p ready in $1 with a webhook of failurePolicy $want" \
+      image_policy_ready "$p" "$want"
+  done
 }
 
-# apply_policy NAME FILE: applies temporary ImageValidatingPolicy NAME (manifest FILE) and waits until Kyverno has it
-# ready with its webhook; NAME is recorded first, so delete_temp_policies deletes it whatever happens.
+# apply_policy FILE [NAMESPACE]: applies the temporary ImageValidatingPolicies of manifest FILE (one, or a render of
+# chart svp-policy) and waits until Kyverno has each ready with its webhook for namespace NAMESPACE (default svp); their
+# names are recorded first, so delete_temp_policies deletes them whatever happens.
 apply_policy() {
-  printf '%s\n' "$1" >>"$state/temp-policies"
-  kc apply -f "$2" >/dev/null || fail "apply the temporary ImageValidatingPolicy $1"
-  wait_until 120 "temporary ImageValidatingPolicy $1 ready with its webhook" image_policy_ready "$1" Fail
+  local names p ns=${2:-svp}
+  names=$(awk '/^---/ { k = 0 } $0 == "kind: ImageValidatingPolicy" { k = 1 } k && /^  name: / { print $2; k = 0 }' "$1")
+  [ -n "$names" ] || fail "find the name of an ImageValidatingPolicy in $1"
+  printf '%s\n' "$names" >>"$state/temp-policies"
+  kc apply -f "$1" >/dev/null || fail "apply the temporary ImageValidatingPolicies $(paste -sd ' ' - <<<"$names")"
+  for p in $names; do
+    wait_until 120 "temporary ImageValidatingPolicy $p ready with its webhook" image_policy_ready "$p" Fail "$ns"
+  done
 }
 
-# drill_webhooks_gone: no webhook of a temporary policy is left. Each selects pods by label svp-drill, which policy
-# svp-images never does. Kyverno removes a deleted policy's webhook a moment after the policy (informer, queue, then
-# an update of the configuration), so whatever compares the webhooks afterwards waits for this first.
+# drill_webhooks_gone: no webhook of a temporary policy is left. Each selects pods by label svp-drill, which the
+# policies of chart svp-policy never do. Kyverno removes a deleted policy's webhook a moment after the policy
+# (informer, queue, then an update of the configuration), so whatever compares the webhooks afterwards waits for this.
 drill_webhooks_gone() {
   kc get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o json | jq -e '[.webhooks[]
     | select(.name | startswith("ivpol."))
@@ -380,17 +414,64 @@ unsigned_image() {
   fi
 }
 
-# bad_image: the image h and i send as "unsigned", with bad_rule the message that refuses it: the unsigned image
-# (unsigned_image; the signature rule), or the dev image of the local registry when there is none (the prefix rule).
-# Case h then calls ephemeral_rule, for the images its target pod runs already.
+# bad_image: the image h and i send as "unsigned", with bad_rule the message of policy -sig that refuses it: the
+# unsigned image (unsigned_image; the signature rule), or the dev image of the local registry when there is none (the
+# prefix rule). Case h then calls ephemeral_rule, for the images its target pod runs already.
 bad_image() {
   bad=$(unsigned_image)
   if [ -n "$bad" ]; then
     bad_rule="image without a keyless signature by"
   else
     bad=$(local_image)
-    bad_rule="image not allowed in namespace svp"
+    bad_rule="image not allowed in namespace $sig_ns"
   fi
+}
+
+# The -sig copy (cases b, h, i): the API server returns the first refusal of the webhooks it calls in parallel, and
+# -vuln and -prov refuse an unsigned image too. These cases therefore send their pods to a copy of -sig alone, which
+# selects the pods of namespace $sig_ns labelled svp-drill=$sig_label; the cluster's own policies select svp only.
+sig_ns=default
+sig_label=supplychain-sig
+
+# sig_copy: chart svp-policy rendered as svp-drill-only (Enforce, no provenance, namespace $sig_ns, that label), only
+# its -sig policy kept, applied and ready with its webhook. delete_temp_policies removes it.
+sig_copy() {
+  hc template svp-drill-only "$repo_root/deploy/helm/svp-policy" --set imageVerification.mode=Enforce \
+    --set imageVerification.requireProvenance=false --set "imageVerification.namespace=$sig_ns" \
+    --set name=svp-drill-only --set-json "objectSelector={\"matchLabels\":{\"svp-drill\":\"$sig_label\"}}" |
+    awk '/^---/ { if (keep) printf "%s", doc; doc = ""; keep = 0 } { doc = doc $0 "\n" } /^  name: .*-sig$/ { keep = 1 }
+      END { if (keep) printf "%s", doc }' >"$work/policy.yaml" || fail "render chart svp-policy as svp-drill-only"
+  [ -s "$work/policy.yaml" ] || fail "find policy svp-drill-only-sig in the render of chart svp-policy"
+  apply_policy "$work/policy.yaml" "$sig_ns"
+}
+
+# sig_target (cases h, i): a pod of namespace $sig_ns that runs the first image of the Running pod of svp target_pod
+# finds, then sig_copy; the pod comes first, as the copy would judge it. Recorded first, so sig_target_down deletes it
+# whatever happens.
+sig_target() {
+  local name=drill-supplychain-$CASE image
+  target_pod
+  image=$(kc -n svp get pod "$target" -o jsonpath='{.spec.containers[0].image}') ||
+    fail "read the first image of pod svp/$target"
+  st_set sig-target "$name"
+  pod "$name" "$sig_ns" "$image" "$sig_label" | kc apply -f - >/dev/null || fail "create pod $sig_ns/$name"
+  sig_copy
+}
+
+# sig_target_down: pod sig_target made deleted.
+sig_target_down() {
+  [ -n "$(st sig-target)" ] || return 0
+  kc -n "$sig_ns" delete pod "$(st sig-target)" --ignore-not-found --now --wait=true >/dev/null ||
+    fail "delete pod $sig_ns/$(st sig-target): kubectl --context k3d-svp -n $sig_ns delete pod $(st sig-target)"
+  rm -f "$state/sig-target"
+  ok "($CASE) pod $sig_ns/drill-supplychain-$CASE deleted"
+}
+
+# sig_target_use (cases h, i): target and target_container name the pod sig_target made.
+sig_target_use() {
+  target=$(st sig-target)
+  [ -n "$target" ] || fail "pod of namespace $sig_ns made by the setup step of case $CASE"
+  target_container=c
 }
 
 # target_pod: target, a Running pod of svp, and target_container, its first container, for cases h and i.
@@ -401,14 +482,14 @@ target_pod() {
   target_container=$(kc -n svp get pod "$target" -o jsonpath='{.spec.containers[0].name}')
 }
 
-# foreign_images POD: the images of pod POD of svp (its containers, init containers and ephemeral containers) that the
-# policy's first check refuses, one per line: not <imagePrefix><name>[:tag]@sha256:<64 hex> of a release source (the
-# dev path's k3d-svp-registry:5111/… images, for one).
+# foreign_images POD: the images of pod POD of namespace $sig_ns (its containers, init containers and ephemeral
+# containers) that the policy's first check refuses, one per line: not <imagePrefix><name>[:tag]@sha256:<64 hex> of a
+# release source (the dev path's k3d-svp-registry:5111/… images, for one).
 foreign_images() {
   local images image
-  images=$(kc -n svp get pod "$1" -o json |
+  images=$(kc -n "$sig_ns" get pod "$1" -o json |
     jq -r '.spec | ((.containers // []) + (.initContainers // []) + (.ephemeralContainers // []))[].image') ||
-    fail "read the images of pod svp/$1"
+    fail "read the images of pod $sig_ns/$1"
   while IFS= read -r image; do
     [ -n "$image" ] || continue
     [[ $image =~ ^([a-z0-9._/-]+)(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] &&
@@ -417,16 +498,16 @@ foreign_images() {
   done <<<"$images"
 }
 
-# ephemeral_rule (case h, after target_pod and bad_image): the policy reads every image of the pod, so when pod target
-# runs an image outside every release source its first check (the prefix rule) refuses the ephemeral container whatever
-# its image: bad_rule becomes the prefix rule. Case i needs none of this: it sets the image of the pod's one container,
-# so the pod it sends keeps no image of before.
+# ephemeral_rule (case h, after sig_target_use and bad_image): policy -sig reads every image of the pod, so when pod
+# target runs an image outside every release source its first check (the prefix rule) refuses the ephemeral container
+# whatever its image: bad_rule becomes the prefix rule. Case i needs none of this: it sets the image of the pod's one
+# container, so the pod it sends keeps no image of before.
 ephemeral_rule() {
   local foreign
   foreign=$(foreign_images "$target") || exit 1
   [ -n "$foreign" ] || return 0
-  bad_rule="image not allowed in namespace svp"
-  ok "($CASE) pod svp/$target runs images outside every release source ($(paste -sd ' ' - <<<"$foreign")): the prefix rule refuses first"
+  bad_rule="image not allowed in namespace $sig_ns"
+  ok "($CASE) pod $sig_ns/$target runs images outside every release source ($(paste -sd ' ' - <<<"$foreign")): the prefix rule refuses first"
 }
 
 # ephemeral IMAGE (case h): the patch that adds ephemeral container drill-debug with IMAGE to pod target, as kubectl
@@ -487,7 +568,7 @@ park() {
     fail "make deployment kyverno/$admission unschedulable"
 }
 
-# unpark (case g): the admission controller's strategy and nodeSelector back as they were, then the pod and the policy
+# unpark (case g): the admission controller's strategy and nodeSelector back as they were, then the pod and the policies
 # ready.
 unpark() {
   kc -n kyverno patch deployment "$admission" --type json -p "[

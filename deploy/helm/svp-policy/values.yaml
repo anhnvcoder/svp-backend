@@ -1,5 +1,6 @@
-# ImageValidatingPolicy svp-images. Installed after Kyverno (wave 3 of argocd/apps/components.json of svp-gitops), whose
-# chart brings the CRD, and before any pod of namespace svp (wave 7).
+# ImageValidatingPolicies svp-images-sig, svp-images-vuln and svp-images-prov, one per thing verified, each with a
+# webhook of its own. Installed after Kyverno (wave 3 of argocd/apps/components.json of svp-gitops), whose chart brings
+# the CRD, and before any pod of namespace svp (wave 7).
 
 imageVerification:
   # Enforce: a pod that breaks a rule is refused, and so is every pod when Kyverno is down or cannot verify
@@ -7,8 +8,8 @@ imageVerification:
   # violations land in a PolicyReport of namespace svp, and a Kyverno that is down admits every pod (failurePolicy
   # Ignore): the dev path, with unsigned dev builds. install.sh sets Audit with --set, never in a file.
   mode: Enforce
-  # The one namespace whose pods the policy checks, and the only one whose requests reach its webhook. Every platform
-  # namespace stays out: their images are third-party ones pinned by digest and checked before merge (step 4 of
+  # The one namespace whose pods the policies check, and the only one whose requests reach their webhooks. Every
+  # platform namespace stays out: their images are third-party ones pinned by digest and checked before merge (step 4 of
   # deploy/ci/gitops-check.sh, which make helm-check runs), and a Kyverno that is down must not stop them.
   namespace: svp
   # Which images run in the namespace, and whose signature each must carry, is in files/sources.json of this chart, the
@@ -19,8 +20,8 @@ imageVerification:
   # Oldest scan result admitted (metadata.scanFinishedOn of the vuln attestation): the daily rescan refreshes it, so 72
   # hours bear two missed runs. A CEL duration.
   maxAttestationAge: 72h
-  # Build provenance: true adds four checks after the six of the policy. Off here: the releases signed before CI
-  # attested provenance have none, and a cluster checking it would refuse their pods. An environment's overlay
+  # Build provenance: true adds policy <name>-prov, four checks besides the six of the others. Off here: the releases
+  # signed before CI attested provenance have none, and a cluster checking it would refuse their pods. An overlay
   # (envs/<env>/svp-policy.yaml of svp-gitops) turns it on once every service has a release with provenance; a
   # rollback to one from before must turn it off first. It holds for every source alike.
 
@@ -30,8 +31,9 @@ imageVerification:
   # way.
   requireProvenance: false
 
-# Drills only (the tests of deploy/k8s/drills/supplychain/ render temporary copies with another name and an objectSelector
-# on a drill label, case f with a shorter age): the policy's name, and the pods it applies to within the namespace.
+# Drills only (the tests of deploy/k8s/drills/supplychain/ render temporary copies with another name and an
+# objectSelector on a drill label, case f with a shorter age): the prefix of the policies' names (<name>-sig, -vuln,
+# -prov), and the pods they apply to within the namespace.
 name: svp-images
 objectSelector: {}
 
@@ -40,9 +42,9 @@ objectSelector: {}
 # namespace but kyverno. Empty renders no policy.
 registryMirror:
   rules: []
-# Host and owner that replace those of each imagePrefix of files/sources.json in svp-images: the registry the release
-# images run from once svp-registry-mirror has rewritten them. Signatures and attestations are read there.
+# Host and owner that replace those of each imagePrefix of files/sources.json in the image policies: the registry the
+# release images run from once svp-registry-mirror has rewritten them. Signatures and attestations are read there.
 releaseRegistry: ghcr.io/anhnvcoder
-# spec.credentials of svp-images, how Kyverno logs in to releaseRegistry (e.g. {providers: [amazon]} for ECR); empty
-# reads it anonymously.
+# spec.credentials of every image policy, how Kyverno logs in to releaseRegistry (e.g. {providers: [amazon]} for ECR);
+# empty reads it anonymously.
 registryCredentials: {}

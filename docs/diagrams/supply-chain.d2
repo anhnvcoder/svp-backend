@@ -102,13 +102,13 @@ all: "" {
     i: "đường EKS" {shape: image; icon: ./icons/ecr.svg; width: 48; height: 48; style: {font-color: "#1A1A1A"; font-size: 13; bold: false}}
     s0: "CI chép từ GHCR (ecr-copy);\nverify ở ECR" {class: sub}
   }
-  kyv: "Kyverno svp-images" {
+  kyv: "Kyverno svp-images-*" {
     class: prevention
     grid-rows: 1
     grid-columns: 1
     grid-gap: 24
     vertical-gap: 6
-    s0: "Enforce, ns svp: chữ ký,\nattestation vuln, provenance" {class: sub}
+    s0: "Enforce, ns svp: 3 policy song song\nsig · vuln · prov, webhook 30 s" {class: sub}
   }
   argo: "Argo CD" {
     class: workload
