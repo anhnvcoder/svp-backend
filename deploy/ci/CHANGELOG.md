@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.3.2](https://github.com/anhnvcoder/svp-backend/compare/gitops-check-v1.3.1...gitops-check-v1.3.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **ci:** check system node room and notifier recovery offline; page Kafka lag on no progress ([#180](https://github.com/anhnvcoder/svp-backend/issues/180)) ([fede408](https://github.com/anhnvcoder/svp-backend/commit/fede4081609f3b921d7e8bc284870d5a3bad2558))
+* **ci:** merge the stg promote pull request when auto-merge does not fire ([#179](https://github.com/anhnvcoder/svp-backend/issues/179)) ([56e514c](https://github.com/anhnvcoder/svp-backend/commit/56e514ccf10b79866fdcacc8819537e30f1b03c9))
+* **policy:** split svp-images into three image policies verified in parallel ([#177](https://github.com/anhnvcoder/svp-backend/issues/177)) ([6c9422f](https://github.com/anhnvcoder/svp-backend/commit/6c9422fb82aacdd351ec4bd6cb5127ad056263b4))
+
 ## [1.3.1](https://github.com/anhnvcoder/svp-backend/compare/gitops-check-v1.3.0...gitops-check-v1.3.1) (2026-11-30)
 
 
