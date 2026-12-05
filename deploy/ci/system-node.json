@@ -1,0 +1,133 @@
+{
+  "description": "Input of deploy/ci/system-node-check.sh beside the renders of svp-gitops: the system node group of the infrastructure repository (svp-infra, aws/modules/eks) and the pods of the EKS add-ons it installs, which no render holds. Requests are per pod, the scheduler's (the most of the init containers and the sum of the others). Update with the infrastructure: a new addon_version, instance type or number of zones. Guide: docs/reference/ci.md.",
+  "node": {
+    "instance_type": "m7g.large",
+    "instance_type_source": "https://github.com/anhnvcoder/svp-infra/blob/main/aws/modules/eks/variables.tf (system_node_instance_type; no environment sets another)",
+    "allocatable": {
+      "cpu": "1930m",
+      "memory": "6627Mi"
+    },
+    "allocatable_source": "https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/internal/kubelet/config.go (reserve of the EKS AL2023 image for 2 vCPU, 8 GiB and 110 pods: CPU 2000m - 70m; memory 8192Mi - (255Mi + 11Mi x 110) - 100Mi eviction)",
+    "count": {
+      "stg": 2,
+      "prd": 3
+    },
+    "count_source": "https://github.com/anhnvcoder/svp-infra/blob/main/aws/envs/stg/stg.tfvars and aws/envs/prd/prd.tfvars (az_count: one system node per zone)"
+  },
+  "preemptor": {
+    "priority_class": "aws-guardduty-agent.priorityclass-high",
+    "source": "https://github.com/anhnvcoder/svp-infra/blob/main/aws/modules/eks/addons.tf (priorityClassName of aws-guardduty-agent); value: https://docs.aws.amazon.com/guardduty/latest/ug/guardduty-configure-security-agent-eks-addon.html"
+  },
+  "priority_classes": {
+    "aws-guardduty-agent.priorityclass-high": 100000000
+  },
+  "addons": [
+    {
+      "addon": "vpc-cni",
+      "addon_version": "v1.23.3-eksbuild.1",
+      "pods": [
+        {
+          "kind": "DaemonSet",
+          "name": "aws-node",
+          "priority_class": "system-node-critical",
+          "requests": {"cpu": "50m", "memory": "0"},
+          "detail": "aws-node 25m and aws-eks-nodeagent 25m (network policy agent on); init aws-vpc-cni-init 25m",
+          "source": "https://github.com/aws/amazon-vpc-cni-k8s/blob/v1.23.3/charts/aws-vpc-cni/values.yaml (resources; the templates give it to every container)"
+        }
+      ]
+    },
+    {
+      "addon": "eks-pod-identity-agent",
+      "addon_version": "v1.4.1-eksbuild.3",
+      "pods": [
+        {
+          "kind": "DaemonSet",
+          "name": "eks-pod-identity-agent",
+          "priority_class": "system-node-critical",
+          "requests": {"cpu": "0", "memory": "0"},
+          "estimate": "the repository tags no chart of the add-on's version; its chart on main sets no requests (resources: {})",
+          "source": "https://github.com/aws/eks-pod-identity-agent/blob/main/charts/eks-pod-identity-agent/values.yaml"
+        }
+      ]
+    },
+    {
+      "addon": "kube-proxy",
+      "addon_version": "v1.36.0-eksbuild.65",
+      "pods": [
+        {
+          "kind": "DaemonSet",
+          "name": "kube-proxy",
+          "priority_class": "system-node-critical",
+          "requests": {"cpu": "100m", "memory": "0"},
+          "estimate": "EKS publishes no manifest of its kube-proxy add-on; 100m is the request its DaemonSet carries on EKS clusters",
+          "source": "https://docs.aws.amazon.com/eks/latest/userguide/managing-kube-proxy.html"
+        }
+      ]
+    },
+    {
+      "addon": "coredns",
+      "addon_version": "v1.14.7-eksbuild.35",
+      "pods": [
+        {
+          "kind": "Deployment",
+          "name": "coredns",
+          "replicas": 2,
+          "priority_class": "system-cluster-critical",
+          "requests": {"cpu": "100m", "memory": "70Mi"},
+          "estimate": "EKS publishes no manifest of its CoreDNS add-on; requests of the Kubernetes manifest it derives from, replicas from the EKS guide",
+          "source": "https://github.com/kubernetes/kubernetes/blob/v1.36.0/cluster/addons/dns/coredns/coredns.yaml.base and https://docs.aws.amazon.com/eks/latest/userguide/managing-coredns.html"
+        }
+      ]
+    },
+    {
+      "addon": "aws-ebs-csi-driver",
+      "addon_version": "v1.67.2-eksbuild.1",
+      "pods": [
+        {
+          "kind": "Deployment",
+          "name": "ebs-csi-controller",
+          "replicas": 2,
+          "priority_class": "system-cluster-critical",
+          "requests": {"cpu": "60m", "memory": "232Mi"},
+          "detail": "ebs-plugin, csi-provisioner, csi-attacher, csi-snapshotter, csi-resizer 10m and 40Mi each; liveness-probe 10m and 32Mi",
+          "source": "https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/v1.67.2/charts/aws-ebs-csi-driver/values.yaml (controller.resources, given to each sidecar without its own)"
+        },
+        {
+          "kind": "DaemonSet",
+          "name": "ebs-csi-node",
+          "priority_class": "system-node-critical",
+          "requests": {"cpu": "30m", "memory": "104Mi"},
+          "detail": "ebs-plugin 10m and 40Mi; node-driver-registrar, liveness-probe 10m and 32Mi each",
+          "source": "https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/v1.67.2/charts/aws-ebs-csi-driver/values.yaml (node.resources and the sidecars' own)"
+        }
+      ]
+    },
+    {
+      "addon": "metrics-server",
+      "addon_version": "v0.9.0-eksbuild.14",
+      "pods": [
+        {
+          "kind": "Deployment",
+          "name": "metrics-server",
+          "replicas": 1,
+          "priority_class": "system-cluster-critical",
+          "requests": {"cpu": "100m", "memory": "200Mi"},
+          "source": "https://github.com/kubernetes-sigs/metrics-server/blob/v0.9.0/manifests/base/deployment.yaml; replicas: https://docs.aws.amazon.com/eks/latest/userguide/metrics-server.html"
+        }
+      ]
+    },
+    {
+      "addon": "aws-guardduty-agent",
+      "addon_version": "v1.17.3-eksbuild.2",
+      "pods": [
+        {
+          "kind": "DaemonSet",
+          "name": "aws-guardduty-agent",
+          "priority_class": "aws-guardduty-agent.priorityclass-high",
+          "requests": {"cpu": "200m", "memory": "256Mi"},
+          "source": "https://docs.aws.amazon.com/guardduty/latest/ug/guardduty-configure-security-agent-eks-addon.html (CPU and memory settings, defaults)"
+        }
+      ]
+    }
+  ]
+}

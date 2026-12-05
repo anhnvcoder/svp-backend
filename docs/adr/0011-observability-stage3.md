@@ -192,3 +192,6 @@ Phụ lục: [`appendix/0011-observability-stage3.md`](appendix/0011-observabili
 - §7: [0057](0057-postgres17-verify-full.md): database `svp_glitchtip` nằm trên container `postgres` của compose (TLS `verify-full`) thay Postgres native `127.0.0.1:5432`.
 - §1, §9: [0063](0063-managed-observability.md): trên nền tảng `eks` Collector đẩy metric tới Amazon Managed Service for Prometheus (SigV4), log tới CloudWatch Logs, trace tới X-Ray qua OTLP thay `lgtm`; local giữ LGTM, cùng OTLP, chỉ exporter theo nền tảng.
 - §8, §9: [0074](0074-cost-uptime.md): thêm SLO `public-uptime` (`probe_success` của job `blackbox-http`), nhóm luật viết tay `svp-uptime` (`UptimeProbesAbsent`, `TLSCertExpiringSoon`, `TLSCertExpiryImminent`) và `svp-cost` (recording rule chi phí compute từ OpenCost); profile `obs` của compose thêm blackbox exporter, Prometheus scrape job `blackbox-http`.
+- §8: [0092](0092-kafka-lag-alert-progress.md): `KafkaConsumerLagHigh` của video-, feed-, engagement-service page khi một
+  partition có lag mà offset đứng 2 phút, hay backlog một topic tăng qua hai bước 5 phút; không còn `for` 2 m trên lag > 0;
+  media-worker giữ lag > 0 suốt 20 m.

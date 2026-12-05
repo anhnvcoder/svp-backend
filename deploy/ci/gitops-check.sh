@@ -991,7 +991,7 @@ render_tree() {
   list=$(jq -r '.components[] | [.name, .namespace, (.path // ""), (.repo // ""), (.chart // ""), (.version // ""),
     (.values // "")] | join("\u001f")' "$components") || fail "read argocd/apps/components.json"
   list+=$'\n'"argocd${sep}argocd${sep}${sep}https://argoproj.github.io/argo-helm${sep}argo-cd${sep}$argocd_version${sep}$argocd_values"
-  digest_problems=
+  digest_problems= node_problems= notify_problems= notify_checked=
   for rev in $(for env in $envs; do revision_of "$env"; done | sort -u); do
     out=$vt/digests/$rev
     mkdir -p "$out/base"
@@ -1037,6 +1037,12 @@ render_tree() {
           helm "${args[@]}" --values "$gtree/platforms/$plat/argo-cd.yaml" >"$out/platform/$plat/$name.yaml" 2>"$tmp/err" ||
             { cat "$tmp/err" >&2; fail "helm template $name ($label) with the values of platform $plat"; }
           platformed=$((platformed + 1))
+          # The commit statuses the root writes on eks, once per tree: Argo CD's values do not change with the revision.
+          if [ "$plat" = eks ] && [ -z "$form$images_only$notify_checked" ]; then
+            "$ci_dir/argocd-notify-check.sh" --label "platforms/eks/argo-cd.yaml${pin:+ at ${pin:0:12}}" "$gtree" \
+              "$out/platform/eks/$name.yaml" || notify_problems=1
+            notify_checked=1
+          fi
         done
         continue
       fi
@@ -1136,6 +1142,26 @@ render_tree() {
       done <<<"$list"
     fi
 
+    # The system node of each environment on eks, from what Argo CD would install there (the render picked as for the
+    # images above) and the EKS add-ons of deploy/ci/system-node.json. Not for a list of images.
+    for target in $rev_targets; do
+      env=${target%%:*} plat=${target#*:}
+      [ "$plat" = eks ] && [ -z "$images_only" ] || continue
+      set --
+      while IFS=$sep read -r name _; do
+        { [ "$name" = argocd ] || runs_on "$name" eks; } || continue
+        for f in "$out/env/$env-eks/$name.yaml" "$out/platform/eks/$name.yaml" "$out/base/$name.yaml"; do
+          [ ! -f "$f" ] || { set -- "$@" "$f" && break; }
+        done
+      done <<<"$list"
+      "$ci_dir/system-node-check.sh" --label "$env on eks$form" "$env" "$@" || node_problems=1
+    done
+    if [ -z "$images_only" ]; then
+      for env in $envs; do
+        [ "$(revision_of "$env")" = "$rev" ] && [[ " $rev_targets " != *" $env:eks "* ]] || continue
+        echo "skip  the system node of $env$form: $env does not run on eks (key platforms of components.json)"
+      done
+    fi
     echo "image digests with the charts of $label: charts rendered: $rendered, with a platform's values: $platformed, with an environment's overlay: $overlays; resources of their renders checked by policy images-pinned: $checked"
     if [ -n "$drift" ]; then
       printf 'FAIL  values of an environment or a platform whose render runs other images than the render they add to (charts of %s):\n%s' "$label" "$drift" >&2
@@ -1147,6 +1173,8 @@ render_tree() {
   done
   [ -z "$digest_problems" ] || fail "image digests (above)"
   echo "ok    every image${form:+ of the renders on eks$form} is pinned by digest (policy images-pinned); every overlay runs the images of what it adds to"
+  [ -z "$node_problems" ] || fail "the system nodes (above)"
+  [ -z "$notify_problems" ] || fail "the commit statuses of Argo CD Notifications on eks (above)"
 }
 
 # render_tree_off GTREE ENVS PIN: render_tree again for the environments of ENVS on eks alone, with an empty grafanaUrl

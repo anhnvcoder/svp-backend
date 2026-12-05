@@ -1,0 +1,75 @@
+# Degraded, Healthy again, then Degraded a second time at the same commit: failure again.
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Degraded
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Degraded
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

@@ -1,0 +1,78 @@
+# A commit that leaves the root's own render unchanged (base/, platforms/, another env) starts no sync of the root:
+# the root's sync.revision moves to it while the last sync stays at the commit before. The children sync it,
+# the root Degraded for seconds, then Healthy: success on that commit, not failure kept.
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# The root at the next commit, Synced with no sync of its own: no status on it yet.
+# want: -
+status:
+  sync:
+    status: Synced
+    revision: c0c0c0c0cccccccccccccccccccccccccccccccc
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: c0c0c0c0cccccccccccccccccccccccccccccccc
+  health:
+    status: Degraded
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: c0c0c0c0cccccccccccccccccccccccccccccccc
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

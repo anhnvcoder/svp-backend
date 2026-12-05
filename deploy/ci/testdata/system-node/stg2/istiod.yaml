@@ -1,0 +1,17 @@
+# Without a PriorityClass: the agent preempts it, so it adds nothing to the load.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: istiod
+  namespace: istio-system
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: discovery
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2048Mi

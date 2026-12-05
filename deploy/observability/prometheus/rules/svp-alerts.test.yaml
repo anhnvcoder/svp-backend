@@ -1243,13 +1243,18 @@ tests:
         alertname: OutboxRowsFailed
         exp_alerts: []
 
-  # Lag of feed-service for 2 minutes fires; media-worker lag during one transcode does not.
+  # A feed-service partition holding 3 records with its offset still fires once the whole 140 s window shows it; one
+  # sample of lag 0 resolves it. media-worker lag during one transcode does not fire.
   - interval: 15s
     input_series:
       - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="0"}'
         values: '0 3x12 0x4'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="0"}'
+        values: '7x17'
       - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="1"}'
         values: '0x17'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="1"}'
+        values: '4x17'
       - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="media-worker",topic="video.lifecycle.v1",partition="0"}'
         values: '0 1x40 0'
     alert_rule_test:
@@ -1258,12 +1263,15 @@ tests:
         exp_alerts: []
       - eval_time: 135s
         alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 150s
+        alertname: KafkaConsumerLagHigh
         exp_alerts:
           - exp_labels:
               severity: page
               group: feed-service
             exp_annotations:
-              summary: "Kafka consumer group feed-service has had lag for 2 minutes"
+              summary: "Kafka consumer group feed-service is not keeping up: no progress for 2 minutes, or its backlog grew for 10"
               runbook_url: "https://github.com/anhnvcoder/svp-backend/blob/main/docs/runbooks/kafka-consumer-lag-high.md"
       - eval_time: 210s
         alertname: KafkaConsumerLagHigh
@@ -1271,6 +1279,162 @@ tests:
       - eval_time: 600s
         alertname: KafkaConsumerLagHigh
         exp_alerts: []
+
+  # Steady traffic a consumer keeps up with: the lag of each partition of engagement-service as read every 15 s from
+  # 04:40:00 to 05:15:00 UTC on a staging load test (0 until traffic starts, then 1 to 5 records, back to 0 at the
+  # end), offsets moving while traffic lasts. The group's max lag was above 0 for 3 minutes on end; no page.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="0"}'
+        values: '0x41 1 0 3 0 1 0x2 5 2 0 1 0x1 1 5 1x1 0x3 3 2 1 0x2 2 4 2 1 0 1 0 3 2 0x61'
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="1"}'
+        values: '0x38 1x1 0x3 2 1 0x1 1 0x1 2 1x1 0 1 0x1 2 1 0x1 1 0 1 2 0x2 2 1 0 2 0x66'
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="2"}'
+        values: '0x37 2 0 2 0 1 3 0 1 2 0 1 3 0x1 1 2x1 4 3 0x1 1 0x1 1x1 0 1 2 0 1 0x4 3 4 2 0x1 1 0x60'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="0"}'
+        values: '1000x36 1025+25x45 2150x57'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="1"}'
+        values: '1000x36 1025+25x45 2150x57'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="2"}'
+        values: '1000x36 1025+25x45 2150x57'
+      - series: 'kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1"}'
+        values: '0x37 2 1 3 0 2 3x2 4 0 1 4 5 2 3 4 3 4 5x1 1 4 1 0 1 2 3 4 5 0 1 0 4 5 2 3x1 5 2 3 2 1 0x60'
+    alert_rule_test:
+      - eval_time: 840s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 900s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1080s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1170s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1200s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1500s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+
+  # Heavier steady traffic: lag never 0, offsets moving, and traffic jumping once at 10 minutes (lag 1-5, then
+  # 10-50) does not fire either branch.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="feed-service",topic="video.lifecycle.v1",partition="0"}'
+        values: >-
+          2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+      - series: 'kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group="feed-service",topic="video.lifecycle.v1"}'
+        values: >-
+          2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3 2 4 1 5 3
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+          20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30 20 40 10 50 30
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="feed-service",topic="video.lifecycle.v1",partition="0"}'
+        values: '0+30x119'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 29m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+
+  # One stuck record on partition 0 of video-service (lag 1 from 60 s, offset still) fires once the window holds no
+  # earlier sample, though partition 1 keeps moving.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="video-service",topic="media.transcodes.v1",partition="0"}'
+        values: '0x3 1x29'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="video-service",topic="media.transcodes.v1",partition="0"}'
+        values: '50x33'
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="video-service",topic="media.transcodes.v1",partition="1"}'
+        values: '1 0 2 0 1 0 1 0 2 0 1 0 1 0 2 0 1 0 1 0 2 0 1 0 1 0 2 0 1 0 1 0 2 0'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="video-service",topic="media.transcodes.v1",partition="1"}'
+        values: '0+10x33'
+    alert_rule_test:
+      - eval_time: 180s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 195s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              group: video-service
+            exp_annotations:
+              summary: "Kafka consumer group video-service is not keeping up: no progress for 2 minutes, or its backlog grew for 10"
+              runbook_url: "https://github.com/anhnvcoder/svp-backend/blob/main/docs/runbooks/kafka-consumer-lag-high.md"
+
+  # The only engagement-service member dies at 120 s (0 members): its offset stops at its last commit (105 s) while
+  # views pile up, and the page comes once no sample in the window has the offset moving.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_members{kafka_cluster_alias="svp",group="engagement-service"}'
+        values: '1x7 0x20'
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="0"}'
+        values: '0 1 0 2 1 0 1 0 2+1x20'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1",partition="0"}'
+        values: '200+20x7 340x20'
+      - series: 'kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group="engagement-service",topic="engagement.views.v1"}'
+        values: '0 1 0 2 1 0 1 0 2+1x20'
+    alert_rule_test:
+      - eval_time: 240s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 255s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              group: engagement-service
+            exp_annotations:
+              summary: "Kafka consumer group engagement-service is not keeping up: no progress for 2 minutes, or its backlog grew for 10"
+              runbook_url: "https://github.com/anhnvcoder/svp-backend/blob/main/docs/runbooks/kafka-consumer-lag-high.md"
+
+  # Falling behind: feed-service keeps committing, but from 10 minutes its backlog grows 2 records every 15 s. It
+  # fires once two 5-minute steps both rose, just under 10 minutes after the growth began.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="0"}'
+        values: '3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 10+2x59'
+      - series: 'kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1"}'
+        values: '3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 3 5 2 6 4 10+2x59'
+      - series: 'kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group="feed-service",topic="user.follows.v1",partition="0"}'
+        values: '0+20x99'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1170s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 1185s
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              group: feed-service
+            exp_annotations:
+              summary: "Kafka consumer group feed-service is not keeping up: no progress for 2 minutes, or its backlog grew for 10"
+              runbook_url: "https://github.com/anhnvcoder/svp-backend/blob/main/docs/runbooks/kafka-consumer-lag-high.md"
 
   # SLO rules: feed with 2xx only has error ratio 0; 503s on POST /videos count as errors; half of the feed requests over 150 ms.
   - interval: 15s

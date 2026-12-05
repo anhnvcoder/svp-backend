@@ -729,6 +729,91 @@ else
   fail "policies: images-pinned.yaml no longer holds the validation the case of a broken policy changes"
 fi
 
+# --- the system node of each environment on eks (system-node-check.sh, which step 4 runs): its own cases.
+if out=$("$here/testdata/system-node/system-node-check-test.sh" 2>&1); then
+  ok "system node: the cases of deploy/ci/testdata/system-node/"
+else
+  fail "system node: the cases of deploy/ci/testdata/system-node/ failed:"$'\n'"$(sed 's/^/      /' <<<"$out")"
+fi
+
+# --- the commit statuses of the root on eks (argocd-notify-check.sh, which step 4 runs) on a render written here, with
+# the CLI of the image the tree's base/argo-cd.yaml pins: Deployed and Degraded on every turn to true pass every case,
+# once per revision or Deployed on the commit the sync applied fail where the root recovers, and a oncePer that is no
+# plain field is refused, not guessed.
+an=$work/notify
+mkdir -p "$an"
+# notify_render ONCE_PER AT: a ConfigMap argocd-notifications-cm whose on-deployed and on-health-degraded carry ONCE_PER
+# (none without); AT sync-result leaves the deployed status on the default revision of the GitHub service.
+notify_render() {
+  local once=${1:+$'\n'"      oncePer: $1"} done="app.status.operationState != nil and app.status.operationState.phase"
+  local at=$'\n'"      revisionPath: \"{{.app.status.sync.revision}}\""
+  [ "$2" != sync-result ] || at=
+  cat <<CM
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+data:
+  service.github: |
+    appID: \$github-appID
+  template.running: |
+    github:
+      revisionPath: "{{.app.status.operationState.operation.sync.revision}}"
+      status: {state: pending, label: argocd/stg}
+  template.deployed: |
+    github:$at
+      status: {state: success, label: argocd/stg}
+  template.failed: |
+    github:
+      status: {state: failure, label: argocd/stg}
+  template.degraded: |
+    github:
+      revisionPath: "{{.app.status.sync.revision}}"
+      status: {state: failure, label: argocd/stg}
+  trigger.on-sync-running: |
+    - when: $done in ['Running']
+      oncePer: app.status.operationState.operation.sync.revision
+      send: [running]
+  trigger.on-deployed: |
+    - when: $done in ['Succeeded'] and app.status.sync.status == 'Synced' and app.status.health.status == 'Healthy'$once
+      send: [deployed]
+  trigger.on-sync-failed: |
+    - when: $done in ['Error', 'Failed']
+      oncePer: app.status.operationState.syncResult.revision
+      send: [failed]
+  trigger.on-health-degraded: |
+    - when: $done in ['Succeeded'] and app.status.health.status == 'Degraded'$once
+      send: [degraded]
+CM
+}
+# notify_case NAME ONCE_PER AT RC PATTERN...: argocd-notify-check.sh on notify_render ONCE_PER AT exits RC, prints each
+# PATTERN.
+notify_case() {
+  local name=$1 rc=0 want=$4 out p
+  notify_render "$2" "$3" >"$an/render.yaml"
+  out=$("$here/argocd-notify-check.sh" --label test "$tree" "$an/render.yaml" 2>&1) || rc=$?
+  shift 4
+  if [ "$rc" != "$want" ]; then
+    fail "argocd notifications: $name: exit $rc, want $want:"$'\n'"$(sed 's/^/      /' <<<"$out")"
+    return
+  fi
+  for p in "$@"; do
+    grep -qF -- "$p" <<<"$out" || { fail "argocd notifications: $name: no '$p' in:"$'\n'"$(sed 's/^/      /' <<<"$out")" && return; }
+  done
+  ok "argocd notifications: $name"
+}
+notify_case "deployed and degraded on every turn to true pass every case" "" sync 0 "cases with the CLI of"
+notify_case "deployed and degraded once per revision keep failure after the root recovers" \
+  app.status.sync.revision sync 1 \
+  "FAIL  argocd notifications of test: case degraded-briefly: newest status per snapshot pending success failure failure," \
+  "FAIL  argocd notifications of test: case degraded-again:"
+notify_case "deployed on the commit the sync applied keeps failure on a commit the root did not sync" \
+  "" sync-result 1 "FAIL  argocd notifications of test: case degraded-without-root-sync:" \
+  "per snapshot pending success - failure failure, want pending success - failure success"
+notify_case "a oncePer that is no plain field is refused" 'app.metadata.annotations["x"]' sync 1 \
+  'oncePer app.metadata.annotations["x"] is no field app.<key>...'
+
 # --- running_docs, through which --images reads the images of a render: the documents of a Helm test hook are left out
 # and the other hooks stay. The function is cut out of gitops-check.sh, which runs whole when started.
 rd=$work/running
