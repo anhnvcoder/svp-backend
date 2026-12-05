@@ -123,22 +123,7 @@ Repo `svp-frontend`: `.backend-commit`, `.github/workflows/images.yml` (job ký,
 
 ## Nguồn
 
-Đọc ngày 2026-11-01.
-
-- Spike `svp-labs`: [`attest-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/attest-spike),
-  [`bundle-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/bundle-spike),
-  [`reusable-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/reusable-spike) (lệnh, output, version, giới hạn).
-- `actions/attest` (v4.2.2; `push-to-registry`, quyền `attestations: write`): <https://github.com/actions/attest>
-- GitHub Docs, "Artifact attestations" (SLSA v1.0 Build L2; reusable workflow cho L3):
-  <https://docs.github.com/en/actions/concepts/security/artifact-attestations>
-- SLSA v1.2, "Build: Requirements for producing artifacts": <https://slsa.dev/spec/v1.2/build-requirements>
-- Kubernetes, "Dynamic Admission Control", Timeouts (1–30 s):
-  <https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#timeouts>
-- Kyverno PR #18049 "extract newest attestation for ImageValidatingPolicy": <https://github.com/kyverno/kyverno/pull/18049>; v1.19.2 release
-  notes: <https://github.com/kyverno/kyverno/releases/tag/v1.19.2>
-- OCI Distribution Spec v1.1, referrers tag schema (tag dự phòng `sha256-<digest>`):
-  <https://github.com/opencontainers/distribution-spec/blob/main/spec.md#referrers-tag-schema>
-- ORAS, `oras manifest delete`: <https://oras.land/docs/commands/oras_manifest_delete>
+Link tới spike, tài liệu và mã nguồn đã đọc: [phụ lục](appendix/0040-sigstore-bundle-actions-attest.md#nguồn).
 
 ## Thông tin thêm
 
@@ -148,3 +133,5 @@ kiểm với metric và id lượt chạy).
 ### Chỉnh bởi
 
 - Mục 3: [0062](0062-ecr-registry-ci-oidc.md): rescan làm mới `vuln` cả ở ECR của env (`ecr-copy.sh refresh` chép bundle `vuln` mới, gỡ `vuln` khác bằng `BatchDeleteImage`, đọc lại danh sách referrer, còn đúng một `vuln`); chỉ role rescan có quyền xoá.
+- Mục 6: [0090](0090-image-policy-split.md): đo lại lần lạnh trên k3d vượt 20 s; không revert mà giữ bundle, lên Kyverno v1.19.2
+  và tách policy thành `-sig`, `-vuln`, `-prov` gọi song song (lạnh dưới 20 s).

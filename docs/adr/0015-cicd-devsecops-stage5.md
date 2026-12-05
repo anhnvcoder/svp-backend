@@ -20,69 +20,7 @@
 
 ## Phương án đã cân nhắc
 
-- §1 một workflow chung: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 một workflow mỗi service (`paths:` làm check treo): loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 action theo tag: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 lockfile workflow: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 action tiện ích bên thứ ba: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 `pull_request_target`: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 một job build chung `packages: write`: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 trivy/syft bằng action: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §1 trivy/syft tải release: loại, vì token ghi hay secret rơi vào code chưa ai đọc
-- §2 một job tuần tự: loại
-- §2 Postgres/Redis cài bằng `apt`: loại
-- §2 gosec cài riêng: loại
-- §2 `make generate` rồi `git diff`: loại
-- §2 **nhiều job song song + job tổng**
-- §3 `go list -deps`: loại
-- §3 action lọc đường dẫn: loại
-- §3 `paths:`: loại
-- §3 base `github.event.before`: loại
-- §3 `queue: max`: loại
-- §3 **`image_paths` + lần thành công cuối**
-- §4 QEMU: loại
-- §4 cross-compile trong Dockerfile: loại
-- §4 push rồi quét: loại
-- §4 build hai lần: loại
-- §4 OCI layout + `skopeo`: loại
-- §4 **build native, `--load`, quét tar, so config digest**
-- §5 semver theo service: loại
-- §5 semver chung cả repo: loại
-- §5 `latest`: loại
-- §5 tag theo nhánh: loại
-- §5 **12 hex SHA, triển khai theo digest**
-- §6 chặn cả HIGH: loại
-- §6 `--ignore-unfixed`: loại
-- §6 `.trivyignore` dạng chữ: loại
-- §6 **chặn CRITICAL và mọi bí mật, `.trivyignore.yaml` có lý do và hạn**
-- §7 khoá cosign (KMS, file): loại
-- §7 Notation: loại
-- §7 ký theo tag: loại
-- §7 quét index một lần: loại
-- §7 SBOM gộp: loại
-- §7 bundle mới: loại
-- §7 **keyless định dạng cũ, `--replace`**
-- §8 `ClusterPolicy` `verifyImages` (deprecated): loại
-- §8 webhook mọi namespace: loại
-- §8 kiểm chữ ký nhà cung cấp: loại
-- §8 ký cả image dev: loại
-- §8 **`ImageValidatingPolicy`**
-- §9 ghi thẳng `main`: loại
-- §9 Argo CD Image Updater: loại
-- §9 một PR mỗi lượt build: loại
-- §9 `workflow_dispatch` cho PR bot: loại
-- §9 token App riêng: loại
-- §9 **một PR cuộn người học merge**
-- §10 Renovate self-hosted (`GITHUB_TOKEN`, PAT): loại
-- §10 Dependabot: loại
-- §10 automerge: loại
-- §10 **App Mend Renovate, không automerge ở thời điểm quyết**
-- §11 branch protection cổ điển: loại
-- §11 không bảo vệ: loại
-- §11 bắt 1 approval: loại
-- §11 **ruleset 0 approval, bắt PR và check**
-
-Bảng ưu nhược từng phương án: [phụ lục](appendix/0015-cicd-devsecops-stage5.md) (mục "Các lựa chọn" của mỗi §).
+Phương án loại, phương án chọn và bảng ưu nhược của mỗi §: [phụ lục](appendix/0015-cicd-devsecops-stage5.md#phương-án-đã-cân-nhắc).
 
 ## Kết quả quyết định
 
@@ -198,3 +136,6 @@ Phụ lục: [`appendix/0015-cicd-devsecops-stage5.md`](appendix/0015-cicd-devse
 - §11: [0041](0041-github-hardening.md): chỉ squash, lịch sử thẳng, `CODEOWNERS` với ruleset `owners`, `can_approve_pull_request_reviews` tắt.
 - §1, §4, §7, §9: [0062](0062-ecr-registry-ci-oidc.md): job `ecr-copy` sau `sign` chép cùng digest index kèm chữ ký, SBOM, `vuln`, provenance từ GHCR sang ECR của stg bằng role OIDC hẹp (`id-token: write` thêm ở job này; `aws-actions/configure-aws-credentials` ghim SHA vào danh sách action); `promote` chỉ nhận digest đã chép và verify ở ECR, `promote-prd` chép sang ECR prd trước khi mở PR.
 - §8: [0062](0062-ecr-registry-ci-oidc.md): trên `eks` `svp-images` khớp tiền tố `releaseRegistry` (ECR của env) thay `ghcr.io/anhnvcoder`, Kyverno đọc chữ ký, attestation ở ECR bằng Pod Identity; `svp-registry-mirror` đổi image bên thứ ba sang pull-through cache lúc tạo pod.
+- §8: [0090](0090-image-policy-split.md): `svp-images` thành ba policy `svp-images-sig` (prefix, digest, chữ ký), `-vuln` (`vuln`,
+  nền tảng, CRITICAL, tuổi), `-prov`, cùng match, mode, `timeoutSeconds: 30`, mỗi cái một webhook mà API server gọi song song;
+  message là của lời từ chối đến trước, không theo thứ tự phép.

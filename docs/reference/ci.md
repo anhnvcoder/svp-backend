@@ -233,8 +233,10 @@ Loại tài liệu (Diátaxis): **reference**, tra cứu khi cần một lệnh 
       PodMonitor của Argo CD thì nói vậy và qua); cả hai đọc chart ở commit của lịch sử repo này nên checkout lấy đủ lịch sử),
       `gitops-admission-metrics` (`deploy/ci/verify-steps/admission-metrics.sh`: số đo thời gian admission của lượt sync đầu, chạy trước smoke và
       diễn tập để histogram chỉ chứa lượt sync đầu; điều kiện của
-      [ADR-0040](../adr/0040-sigstore-bundle-actions-attest.md) mục 6: 20 s lần không cache, hạn webhook 30 s. Các histogram và cách đọc ở mục `verify-steps/admission-metrics.sh` bên dưới; thiếu metric thì dòng `NOTE`, bước không đỏ),
-      `make k8s-smoke` (chặt, không biến chuyển tiếp), `make drill-k8s-mesh` (các lớp của mesh khi mọi service chạy, trước các diễn tập
+      [ADR-0040](../adr/0040-sigstore-bundle-actions-attest.md) mục 6: 20 s lần không cache, hạn webhook 30 s; ba policy image, mỗi cái một
+      webhook, [ADR-0090](../adr/0090-image-policy-split.md). Các histogram và cách đọc ở mục `verify-steps/admission-metrics.sh` bên
+      dưới; thiếu metric thì dòng `NOTE`, bước không đỏ), `make k8s-smoke` (chặt, không biến chuyển tiếp), `make drill-k8s-mesh` (các lớp
+      của mesh khi mọi service chạy, trước các diễn tập
       restart và chặn service; ca và dòng `RESULT mesh-memory` ở [`k8s.md`](k8s.md); hạn 15 phút), `uptime-cost` (`deploy/ci/verify-steps/uptime-cost.sh k8s`, trước các diễn tập vì chúng
       restart và chặn service có chủ đích), `make drill-k8s-reloader` (xoay credential qua External Secrets, mục của nó ở
       [`k8s.md`](k8s.md); các bước sau chạy trên credential mới), `drill-k8s-supplychain` (`deploy/ci/verify-steps/supplychain.sh` gọi
@@ -584,10 +586,18 @@ Các script này chạy trong job của `verify.yml` (kịch bản, bước và 
   kèm một dòng `NOTE` nêu ca, tuổi và lệnh dispatch. Tuổi được đọc như drill đọc: `scanFinishedOn` cũ nhất của các attestation mà cosign xác minh ẩn danh với danh tính của nguồn phát hành có prefix chứa image. Image không đọc được tuổi thì giữ: drill đọc lại và
   làm ca đỏ theo cái nó nhận. Lượt dispatch giữ cả hai bất kể tuổi. Ca `l` không có image thì nhận `none`, không bao giờ rỗng, vì rỗng thì drill hiểu là "tự tra". `SUPPLYCHAIN_ENFORCE_TMP` tới drill nguyên trạng: job `dev-k3d` đặt 1 để policy của đường dev (Audit) sang Enforce cho từng ca rồi trả
   lại, job `gitops` để trống (policy của nó đã Enforce).
-- **`verify-steps/admission-metrics.sh`** (bước `gitops-admission-metrics`) ghi số đo thời gian admission của lượt sync đầu như bằng chứng (điều kiện ở ADR-0040 mục 6). Bước chạy ngay sau bước dựng, trước `k8s-smoke` và diễn tập, để histogram chỉ chứa lượt sync đầu. Các histogram
+- **`verify-steps/admission-metrics.sh`** (bước `gitops-admission-metrics`) ghi số đo thời gian admission của lượt
+  sync đầu như bằng chứng (điều kiện ở ADR-0040 mục 6, ba policy ở ADR-0090). Bước chạy ngay sau bước dựng, trước
+  `k8s-smoke` và diễn tập, để histogram chỉ chứa lượt sync đầu. Các histogram
   (xem mục job `gitops` phía trên): từ apiserver (`kubectl get --raw /metrics`) `apiserver_admission_webhook_admission_duration_seconds` của webhook `ivpol.*` trong `kyverno-resource-validating-webhook-cfg`, histogram đó chỉ có bucket 10, 25 và `+Inf`; từ Kyverno
-  (port-forward Service `kyverno-svc-metrics` ra một cổng trống của `127.0.0.1` trong khoảng 19100–19120, vì `NetworkPolicy` default-deny của namespace chặn proxy của apiserver) `kyverno_admission_review_duration_seconds` và, cho policy `svp-images`,
-  `kyverno_image_validating_policy_execution_duration_seconds` (nhãn `policy_name`; `svp-policy` là tên chart và webhook). Mỗi histogram cộng qua mọi tập nhãn của series được hỏi, vì nó được tách theo nhãn mà câu hỏi không hỏi. Thiếu metric, bucket hay cổng là dòng `NOTE`: phép đo là bằng chứng chứ không phải cổng, bước
+  (port-forward Service `kyverno-svc-metrics` ra một cổng trống của `127.0.0.1` trong khoảng 19100–19120, vì `NetworkPolicy` default-deny
+  của namespace chặn proxy của apiserver) `kyverno_admission_review_duration_seconds` và
+  `kyverno_image_validating_policy_execution_duration_seconds`, một dòng cho mỗi policy
+  image có webhook riêng (nhãn `policy_name`; tên policy
+  đọc từ đuôi `-finegrained-<policy>` của webhook `ivpol.validate.kyverno.svc-<fail|ignore>-finegrained-<policy>`, không ghi cứng, nên có
+  `svp-images-sig`, `-vuln` và `-prov` khi bật provenance). Dòng apiserver cộng mọi webhook `ivpol.*` vào một dòng. Mỗi
+  histogram cộng qua mọi tập nhãn của series được hỏi, vì nó được tách theo nhãn mà câu hỏi không hỏi. Thiếu metric,
+  bucket hay cổng là dòng `NOTE`: phép đo là bằng chứng chứ không phải cổng, bước
   không bao giờ đỏ. `kubectl`, `curl`, `nc` là các lệnh trên `PATH`; `kubectl` luôn trên context `k3d-svp`.
 - **`verify-steps/uptime-cost.sh k8s|compose`** (bước `uptime-cost`, [`cost-and-uptime.md`](../explanation/cost-and-uptime.md)) chờ tối đa
   10 phút (vòng cách 15 s) tới khi mọi điều kiện cùng đúng trong một vòng, đọc Prometheus như các bước khác: `k8s` qua port-forward tới Service

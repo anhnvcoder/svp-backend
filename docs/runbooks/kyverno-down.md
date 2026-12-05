@@ -5,12 +5,15 @@
 
 ## Ý nghĩa và tác động tới người dùng
 
-Kyverno kiểm mọi Pod ở namespace `svp` qua `ImageValidatingPolicy` `svp-images` (chart `deploy/helm/svp-policy`): chỉ image
+Kyverno kiểm mọi Pod ở namespace `svp` qua ba `ImageValidatingPolicy` của chart `deploy/helm/svp-policy`, mỗi policy một webhook
+riêng mà API server gọi song song ([ADR-0090](../adr/0090-image-policy-split.md)): chỉ image
 của một nguồn phát hành trong `deploy/helm/svp-policy/files/sources.json` (`backend`: `ghcr.io/anhnvcoder/svp-backend/<tên>`,
 `web`: `ghcr.io/anhnvcoder/svp-frontend/web`; image dưới prefix trước đổi tên `short-video-platform/`, `svp-web/` bị từ chối từ khi hai
 nguồn nghỉ hưu `oldbackend`, `oldweb` được gỡ, [ADR-0036](../adr/0036-repo-rename.md) §4 bước 8; một glob mỗi tên được phát hành, không glob cả prefix) theo digest, ký keyless bởi
-`images.yml@refs/heads/main` của repo nguồn đó, attestation `vuln` đủ hai nền tảng, không CRITICAL, không quá 72 giờ
-([ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8, [ADR-0033](../adr/0033-svp-web-repo.md) §2). Hai chế độ:
+`images.yml@refs/heads/main` của repo nguồn đó, attestation `vuln` đủ hai nền tảng, không CRITICAL, không quá 72 giờ, và provenance khi bật
+([ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8, [ADR-0033](../adr/0033-svp-web-repo.md) §2). `svp-images-sig` kiểm prefix, digest và
+chữ ký; `svp-images-vuln` kiểm attestation `vuln`; `svp-images-prov` kiểm provenance, chỉ có khi `requireProvenance` bật (đường GitOps).
+Hai chế độ, mọi policy cùng chế độ:
 
 - **GitOps** (`make k8s-gitops-up`): Enforce, `failurePolicy: Fail`.
 - **Dev** (`make k8s-up`): Audit, `failurePolicy: Ignore`; Kyverno chết không chặn gì, chỉ mất PolicyReport.
@@ -20,7 +23,7 @@ Hai kiểu sự cố, ngược chiều nhau (đã thấy trên cluster dev và t
 1. **Kyverno chết** (crash, pod không lịch được, mất node) trên GitOps: cấu hình webhook còn mà không endpoint nào trả lời →
    **mọi pod `svp` mới bị từ chối**. Pod đang chạy không bị đụng; người dùng chưa thấy gì cho tới khi một pod cần tạo lại
    (restart, drain node, scale, phát hành mới): lúc đó service mất replica và không lên lại được.
-2. **Kyverno bị scale về 0 hay bị gỡ**: Kyverno v1.19.1 tự xoá mọi cấu hình webhook của nó khi admission controller dừng →
+2. **Kyverno bị scale về 0 hay bị gỡ**: Kyverno tự xoá mọi cấu hình webhook của nó khi admission controller dừng →
    **mọi pod `svp` được nhận không kiểm**. Người dùng không thấy gì; đây là lỗ hổng bảo mật im lặng (SC-1 tạm mất). Chỉ ai sửa
    được Deployment ở namespace `kyverno` làm được; trên GitOps Argo CD self-heal trả `replicas` về 1.
 
@@ -28,21 +31,21 @@ Hai kiểu sự cố, ngược chiều nhau (đã thấy trên cluster dev và t
 
 ```sh
 kubectl --context k3d-svp -n kyverno get deploy,pods -o wide
-# webhook của policy svp-images còn không (tên: ivpol.validate.kyverno.svc-fail-finegrained-svp-images)
+# webhook của từng policy còn không (tên: ivpol.validate.kyverno.svc-fail-finegrained-svp-images-<sig|vuln|prov>)
 kubectl --context k3d-svp get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" "}{.failurePolicy}{"\n"}{end}'
 # pod svp bị từ chối
 kubectl --context k3d-svp -n svp get events --field-selector reason=FailedCreate --sort-by=.lastTimestamp | tail -n 10
-# chế độ của policy (Deny trên GitOps, Audit trên dev)
-kubectl --context k3d-svp get imagevalidatingpolicy svp-images -o jsonpath='{.spec.validationActions}{" "}{.spec.failurePolicy}{"\n"}'
+# chế độ của từng policy (Deny Fail trên GitOps, Audit Ignore trên dev)
+kubectl --context k3d-svp get imagevalidatingpolicies -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.validationActions}{" "}{.spec.failurePolicy}{"\n"}{end}'
 # vì sao admission controller không chạy
 kubectl --context k3d-svp -n kyverno get events --sort-by=.lastTimestamp | tail -n 20      # FailedScheduling, OOMKilled, BackOff
 kubectl --context k3d-svp -n kyverno logs deployment/kyverno-admission-controller --tail=200
 ```
 
 Đọc kết quả: pod admission controller không Ready và event `FailedCreate` nói không gọi được webhook → kiểu 1. Không có
-cấu hình webhook (lệnh thứ hai báo `NotFound` hay không có dòng `svp-images`) trong khi policy còn → kiểu 2. Event `FailedCreate`
+cấu hình webhook (lệnh thứ hai báo `NotFound` hay không có dòng `svp-images-…`) trong khi policy còn → kiểu 2. Event `FailedCreate`
 có message của rule (`image without a keyless signature`, `vuln attestation older than 72h`…) → Kyverno đang chạy đúng, xem
-[vuln-attestation-expired.md](vuln-attestation-expired.md).
+[vuln-attestation-expired.md](vuln-attestation-expired.md). Image sai nhiều phép thì message là của policy từ chối trước.
 
 ## Nguyên nhân thường gặp
 
@@ -71,7 +74,9 @@ kubectl --context k3d-svp -n kyverno rollout status deployment/kyverno-admission
 
 ```sh
 kubectl --context k3d-svp -n kyverno get pods
-kubectl --context k3d-svp get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}' | grep svp-images
+# một dòng mỗi policy
+kubectl --context k3d-svp get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg \
+  -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}' | grep svp-images-
 kubectl --context k3d-svp -n svp get pods                     # đủ replica, Ready
 make k8s-smoke                                                # LOCAL LAB ONLY
 ```
@@ -91,7 +96,8 @@ kubectl --context k3d-svp -n svp get pods -o jsonpath='{range .items[*]}{.metada
 
 ## Liên kết
 
-- ADR: [ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8 (Kyverno, hai chế độ, webhook tự xoá), [threat model](../threat-model.md)
+- ADR: [ADR-0015](../adr/0015-cicd-devsecops-stage5.md) §8 (Kyverno, hai chế độ, webhook tự xoá),
+  [ADR-0090](../adr/0090-image-policy-split.md) (ba policy, webhook song song), [threat model](../threat-model.md)
   SC-1, SC-7, mục 6 (Kyverno một replica).
 - Diễn tập tái hiện: `make drill-k8s-supplychain` ca (g), test `deploy/k8s/drills/supplychain/case-g/`: admission controller không
   lịch được thì pod `svp` bị từ chối, pod ở `svp-probe` được nhận, webhook trở lại như trước khi kết thúc.

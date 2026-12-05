@@ -2,6 +2,11 @@
 # dry run of a strategic patch: refused. A script step: Chainsaw's patch sends a JSON merge patch, which would replace
 # the pod's whole list of containers, and the API server would refuse that before Kyverno is asked.
 
+# The refusal is that of policy -sig alone: -vuln and -prov refuse an unsigned image too and the API server returns the
+# first refusal of the three. So the pod is one of namespace default, labelled svp-drill=supplychain-sig, whose one
+# container runs the first container's image of a running pod of svp, under a copy of -sig for such pods (sig_target of
+# ../lib.sh); the copy, its webhook and the pod are gone before the test ends, also when a step fails.
+
 # Helpers, inputs and the verdict lines: ../lib.sh.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
@@ -55,8 +60,34 @@ spec:
         content: |
           . ../lib.sh
           webhooks_back
+  - name: i-sig-policy
+    description: (i) a pod of namespace default with the first container's image of a running pod of svp, and a copy of policy -sig alone for it, ready with its webhook
+    try:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          sig_target
+          ok "(i) pod $sig_ns/$(st sig-target) and copy svp-drill-only-sig of policy -sig ready"
+    cleanup:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          delete_temp_policies
+    - script:
+        shell: bash
+        timeout: 3m
+        env: *env
+        content: |
+          . ../lib.sh
+          sig_target_down
   - name: i-update-unsigned
-    description: (i) a running pod of svp with its first container's image set to the unsigned image, refused
+    description: (i) that pod of namespace default with its container's image set to the unsigned image, refused by the signature rule of policy -sig alone
     try:
     - continueOnError: true
       script:
@@ -65,11 +96,11 @@ spec:
         env: *env
         content: |
           . ../lib.sh
-          target_pod
+          sig_target_use
           bad_image
-          timed kc -n svp patch pod "$target" --type=strategic --dry-run=server \
+          timed kc -n "$sig_ns" patch pod "$target" --type=strategic --dry-run=server \
             -p "{\"spec\":{\"containers\":[{\"name\":\"$target_container\",\"image\":\"$bad\"}]}}"
-          refused "$bad_rule${bad_others:+$'\n'$bad_others}" "pod svp/$target with container $target_container set to $bad (UPDATE)"
+          refused "$bad_rule" "pod $sig_ns/$target with container $target_container set to $bad (UPDATE)"
           finish
         check:
           ($error == null): true

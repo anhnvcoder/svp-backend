@@ -58,48 +58,56 @@ của account env, nơi CI đã chép image cùng chữ ký và attestation ([ph
   [canary](deployment.md#kubernetes-cục-bộ-k3d). Rollback stg là PR revert trong `svp-gitops`.
 - **Admission** (ADR-0015 §8): Kyverno (admission controller + reports controller; version ghim ở
   `argocd/apps/components.json` của `svp-gitops`; admission controller một replica ở k3d, ba replica có PDB và trải zone
-  trên EKS, `platforms/eks/kyverno.yaml`, [ADR-0056](../adr/0056-eks-platform-ha.md) §5), một `ImageValidatingPolicy`
-  `svp-images` cho Pod ở namespace `svp`, kiểm theo thứ tự: prefix phát hành của nguồn (GHCR ở k3d, ECR của env trên EKS
-  qua value `releaseRegistry`) và có digest (không gọi mạng), chữ ký đúng identity, attestation `vuln` đúng identity, đủ
-  hai nền tảng, không CRITICAL, không quá 72 giờ; khi bật `requireProvenance` (overlay `envs/<env>/svp-policy.yaml` của
-  `svp-gitops`, bật ở stg và prd) thêm provenance đúng identity, đúng `builder.id`, repository, ref, và
-  `verify-release.sh` đối chiếu commit của nó với chứng chỉ. Đường GitOps Enforce (`Deny`, webhook `Fail`: Kyverno chết
+  trên EKS, `platforms/eks/kyverno.yaml`, [ADR-0056](../adr/0056-eks-platform-ha.md) §5), ba `ImageValidatingPolicy` cho
+  Pod ở namespace `svp` ([ADR-0090](../adr/0090-image-policy-split.md)): `svp-images-sig` kiểm prefix phát hành của nguồn
+  (GHCR ở k3d, ECR của env trên EKS qua value `releaseRegistry`) và có digest (không gọi mạng), rồi chữ ký đúng identity;
+  `svp-images-vuln` kiểm attestation `vuln` đúng identity, đủ hai nền tảng, không CRITICAL, không quá 72 giờ; khi bật
+  `requireProvenance` (overlay `envs/<env>/svp-policy.yaml` của `svp-gitops`, bật ở stg và prd) `svp-images-prov` kiểm
+  provenance đúng identity, đúng `builder.id`, repository, ref, và `verify-release.sh` đối chiếu commit của nó với chứng
+  chỉ. Ba policy cùng match, cùng chế độ, mỗi cái một webhook. Đường GitOps Enforce (`Deny`, webhook `Fail`: Kyverno chết
   hay Sigstore, registry phát hành không tới được thì pod `svp` mới bị từ chối); đường dev Audit. Namespace khác không
   qua webhook. Image bên thứ ba (operator, dữ liệu, observability, Argo CD, Kyverno) ghim digest, kiểm tĩnh trong CI
   bằng bước 4 của `deploy/ci/gitops-check.sh` (`make helm-check`, check của `svp-gitops`), chưa kiểm chữ ký nhà cung
   cấp; trên EKS chúng đi qua pull-through cache của ECR ([image bên thứ ba](#image-bên-thứ-ba-trên-eks)).
-- **Thứ tự các phép của policy:** các phép chạy theo thứ tự và dừng ở phép đầu tiên sai, mỗi phép một message nêu image bị từ chối và,
-  từ phép 2, nguồn của image. Phép 1 chỉ đọc pod nên từ chối image của registry cục bộ, của Docker Hub hay tên lạ dưới một prefix mà
-  không hỏi registry nào; Kyverno chỉ xác minh image mà `matchImageReferences` chọn và cho mọi image khác đi qua. Điều đó chỉ đúng với
+- **Thứ tự các phép của policy:** trong mỗi policy các phép chạy theo thứ tự và dừng ở phép đầu tiên sai, mỗi phép một message nêu image
+  bị từ chối và, từ phép 2, nguồn của image. Giữa ba policy không có thứ tự: API server gọi ba webhook song song, chờ cả ba, và trả về
+  lời từ chối đến trước, nên image sai ở nhiều policy nhận message của một policy bất kỳ trong số từ chối nó. Phép 1 chỉ đọc pod nên
+  từ chối image của registry cục bộ, của Docker Hub hay tên lạ dưới một prefix mà không hỏi registry nào; Kyverno chỉ xác minh image
+  mà `matchImageReferences` chọn và cho mọi image khác đi qua. Điều đó chỉ đúng với
   image không glob nào khớp: Kyverno lấy mọi image được chọn từ registry của nó trước mọi phép, và registry từ chối (repository không
   tồn tại thì GHCR trả `DENIED`) làm đánh giá lỗi thay vì ra message của phép 1. Vì vậy `matchImageReferences` có hai glob mỗi tên được
   phát hành (`<imagePrefix><tên>@*`, `<imagePrefix><tên>:*`; glob kiểu gobwas không có dấu phân tách, `*` khớp cả `/`, `:`, `@`),
   không một glob mỗi prefix: `<imagePrefix>*` để pod có tên lạ dưới prefix tới GHCR trước
   ([lý do](../reference/k8s.md#kyverno-và-nguồn-phát-hành)). Image của một tên
   được phát hành mà không có digest khớp glob `:*` và bị `verifyDigest` từ chối sớm hơn ("does not have a digest"), trước khi Kyverno tra
-  tag. Với `requireProvenance`, bốn phép thêm đứng sau sáu phép đầu cho mọi nguồn như nhau: image thiếu provenance chỉ bị từ chối khi đã
-  qua mọi phép khác, nên message thiếu provenance không che lỗi nào khác. Nguồn của một image được chọn trong CEL theo prefix nó bắt đầu
+  tag. Với `requireProvenance`, bốn phép provenance áp cho mọi nguồn như nhau, trong policy riêng `svp-images-prov`: message thiếu
+  provenance chỉ chắc chắn hiện ra khi image qua hai policy kia. Nguồn của một image được chọn trong CEL theo prefix nó bắt đầu
   bằng: các prefix đã được kiểm không lồng nhau nên nhiều nhất một nguồn khớp, và mỗi phép xác minh chỉ gọi attestor của nguồn đó (`&&` và
   `?:` không tính vế bị bỏ qua). Payload của một attestation là cả statement in-toto nên đường dẫn bắt đầu ở `.predicate`;
   `extractPayload` chỉ đọc sau khi `verifyAttestationSignatures` đã xác minh nó trong cùng lần đánh giá (phép 3 đứng trước cho `vuln`,
-  phép 7 cho provenance). Mỗi image vì vậy tốn một lần xác minh thứ ba khi Kyverno chưa có trong cache. Hai định dạng chữ ký được
-  Kyverno tự phân biệt theo từng image nên policy không nêu tên chúng; image có một bundle thì chỉ đọc qua bundle, nên một bản phát
+  phép 7 cho provenance). Khi Kyverno chưa có trong cache, mỗi policy xác minh một thứ (chữ ký, `vuln`, provenance), song song với hai
+  policy kia. Hai định dạng chữ ký được Kyverno tự phân biệt theo từng image nên policy không nêu tên chúng; image có một bundle thì
+  chỉ đọc qua bundle, nên một bản phát
   hành không bao giờ trộn hai định dạng, và trong bundle mọi attestation của identity cũng tính là chữ ký cho phép 2. Định dạng cũ còn
   được nhận chừng nào một bản phát hành trong `envs/stg/images/` hay `envs/prd/images/` của `svp-gitops` còn mang nó (rollback cũng có
   thể tới một bản như vậy); hết bản thì các comment nhắc nó bỏ đi, và rollback về một bản như vậy cần quyết định khác.
 - **Timeout của policy:** `webhookConfiguration.timeoutSeconds` là 30 giây, mức tối đa API server cho (mặc định của Kyverno là 10). Một
-  lần xác minh chưa có cache tới TUF của Sigstore và GHCR; Rekor không được gọi vì policy không đặt `ctlog`, nên Kyverno v1.19.1 kiểm
-  bằng chứng transparency log nhúng trong Sigstore bundle ngoại tuyến. Một chữ ký mất 6–8 giây trên cluster của lab (định dạng cũ); với
-  image dạng bundle Kyverno lấy mọi bundle của digest cho mỗi lần xác minh, và CLI không cache mất 36–46 giây so với 14–16 giây của định
-  dạng cũ. Tuổi tối đa của attestation (`maxAttestationAge`, một CEL duration) là 72 giờ: rescan hằng ngày làm mới nó, nên 72 giờ chịu
-  được hai lượt chạy lỡ.
-- **Policy sẵn sàng:** script coi policy `svp-images` (hay policy tạm của diễn tập) sẵn sàng khi Kyverno đã biên dịch nó
+  lần xác minh chưa có cache tới TUF của Sigstore và GHCR; Rekor không được gọi vì policy không đặt `ctlog`, nên Kyverno kiểm bằng chứng
+  transparency log nhúng trong Sigstore bundle ngoại tuyến. Với image dạng bundle mỗi lần xác minh đọc lại mọi bundle của digest, và GHCR
+  không có referrers API nên mỗi lượt đọc là một chuỗi request nối tiếp. Ba lần xác minh nối tiếp trong một policy vượt hạn trên k3d
+  (40–46 giây); mỗi phần một policy, mỗi policy một webhook hạn 30 giây riêng, nên admission chờ policy chậm nhất: lần chưa có cache trên
+  k3d 11–18 giây từ máy lab ([số đo](../adr/0090-image-policy-split.md)). Cache giữ 60 phút, khoá theo chuỗi image, mất khi pod admission
+  controller restart. Tuổi tối đa của attestation (`maxAttestationAge`, một CEL duration) là 72 giờ: rescan hằng ngày làm mới nó, nên
+  72 giờ chịu được hai lượt chạy lỡ.
+- **Policy sẵn sàng:** script coi từng policy image (`svp-images-*` hay policy tạm của diễn tập) sẵn sàng khi Kyverno đã biên dịch nó
   (`status.conditionStatus.ready`) và `kyverno-resource-validating-webhook-cfg` có một webhook cho nó: webhook có `failurePolicy` của
   policy (hay giá trị gọi hàm nêu, `Fail` hoặc `Ignore`), `objectSelector` của policy, và rule mà `namespaceSelector` mang phép khớp
   namespace `svp` của policy (Kyverno AND nó với selector của ConfigMap của chính nó). Policy có `webhookConfiguration.timeoutSeconds`
-  riêng (`svp-images` và mọi policy tạm của diễn tập) có webhook riêng, `ivpol.validate.kyverno.svc-fail-finegrained-<policy>`
-  (`-ignore-` khi Audit); script vẫn tìm webhook theo cái nó chọn chứ không theo tên đó, vì tên thuộc quyền Kyverno đổi
-  (`image_policy_ready` của `deploy/k8s/lib.sh`).
+  riêng (mọi `svp-images-*` và mọi policy tạm của diễn tập) có webhook riêng, `ivpol.validate.kyverno.svc-fail-finegrained-<policy>`
+  (`-ignore-` khi Audit). Script tìm webhook theo đúng tên `…-finegrained-<policy>` cùng `failurePolicy`, `objectSelector` và namespace
+  nó nhận (`image_policy_ready` của `deploy/k8s/lib.sh`, tham số NAMESPACE mặc định `svp`), không theo selector của nó: các policy của
+  chart dùng chung selector, nên khớp theo selector có thể trúng webhook của policy khác. Kyverno đổi cách đặt tên webhook thì
+  `install.sh` chờ 120 s rồi báo lỗi. `install.sh` lấy tên các policy từ manifest của release `svp-policy` và chờ từng cái.
 - **Bảng nguồn phát hành:** `files/sources.json` của chart `svp-policy` là chỗ duy nhất khai mọi nguồn (trường và nguồn hiện có ở
   [`reference/k8s.md`](../reference/k8s.md#kyverno-và-nguồn-phát-hành)). Nó nằm trong chart chứ không ở overlay nên một nguồn thêm hay
   bỏ tới stg trước prd cùng `revision` của chart, và không môi trường nào đổi được. Identity keyless khai trong đó là của `images.yml`
@@ -135,7 +143,7 @@ của account env, nơi CI đã chép image cùng chữ ký và attestation ([ph
   prefix của nguồn `backend` trên GHCR (`deploy/ci/ghcr-digest.sh newest`, ẩn danh; dòng lỗi cuối ở `$work/unsigned.err`), rỗng khi
   không có. CI đẩy nó không chữ ký và không attestation nên không gì trên GHCR trỏ tới nó. Không dùng manifest nền tảng của index một bản
   phát hành đã ký: trong Sigstore bundle, attestation của bản đó trỏ cả tới từng manifest nền tảng và Kyverno tính chúng là chữ ký, nên nó
-  qua phép chữ ký rồi bị từ chối muộn hơn, ở attestation `vuln`; các ca b, h và i khi đó phụ thuộc định dạng.
+  qua phép chữ ký và chỉ bị `svp-images-vuln` từ chối, ở attestation `vuln`; các ca b, h và i khi đó phụ thuộc định dạng.
 - **Renovate** (ADR-0015 §10): App Mend cho repo này và `svp-gitops`, mở PR hằng tuần cho Go module, action (SHA), base image, công
   cụ của `Makefile` (repo này), chart upstream, image ghim trong `base/`, bản checker (`svp-gitops`, bỏ qua `envs/**`); chờ bản
   phát hành 3 ngày; repo này tự merge khi `ci-ok`, `images-ok` xanh chỉ `digest`, `pinDigest` của base image và image của chart
@@ -224,7 +232,7 @@ flowchart LR
     kyv -->|"đổi tiền tố:<br/>registry/quay/x@sha256"| api["Pod lưu vào API"]
     kyv -.->|"Kyverno chết:<br/>failurePolicy Ignore"| api
     api --> ivp{"ns svp?"}
-    ivp -->|"có: IVP svp-images<br/>xác minh ở ECR"| kubelet["kubelet kéo<br/>role node"]
+    ivp -->|"có: ba IVP svp-images-*<br/>xác minh ở ECR"| kubelet["kubelet kéo<br/>role node"]
     ivp -->|"không"| kubelet
     kubelet --> ecr[("ECR của env<br/>repo cache quay/x")]
     ecr -.->|"chưa cache: kéo upstream<br/>credential ecr-pullthroughcache/*"| up["quay.io qua NAT"]
@@ -239,11 +247,11 @@ flowchart LR
   `initContainers`, `ephemeralContainers` mọi Pod lúc CREATE, mọi namespace trừ `kyverno`. Value `registryMirror.rules`
   (danh sách `{from, to}`) mặc định rỗng: không render gì, k3d giữ nguyên; trên EKS
   `platforms/eks/svp-policy.values.tpl` đặt nó từ `cluster.ecrRegistry`. Webhook `failurePolicy: Ignore`: Kyverno chết
-  thì pod kéo thẳng upstream qua NAT, namespace `svp` vẫn bị `svp-images` (`Fail`) chặn. Kyverno không nhận request của
+  thì pod kéo thẳng upstream qua NAT, namespace `svp` vẫn bị ba policy `svp-images-*` (`Fail`) chặn. Kyverno không nhận request của
   `kube-system` (Karpenter, Load Balancer Controller kéo upstream); pod tạo trước khi policy có thì kéo upstream tới lần
   tạo lại; container thêm bằng `kubectl debug` (UPDATE) không bị đổi.
 - **Ảnh phát hành trên EKS:** value `releaseRegistry` của `svp-policy` (mặc định `ghcr.io/anhnvcoder`, EKS là registry
-  của env) thay phần `ghcr.io/anhnvcoder` của `imagePrefix` trong `sources.json` khi render, nên `svp-images` khớp tham
+  của env) thay phần `ghcr.io/anhnvcoder` của `imagePrefix` trong `sources.json` khi render, nên ba policy `svp-images-*` khớp tham
   chiếu sau ánh xạ; `registryCredentials: {providers: [amazon]}` cho Kyverno đăng nhập ECR bằng Pod Identity của
   admission controller (chỉ đọc repo phát hành). `sources.json` giữ GHCR: CI, promote và script đọc nó như cũ.
 - **Làm nóng cache:** ECR không kéo được theo digest một image chưa có trong cache, mà mọi image của cluster ghim

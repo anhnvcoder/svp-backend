@@ -1,7 +1,12 @@
-# Supply chain drill, case b: the unsigned image in a real Deployment of svp, not a dry run: its ReplicaSet reports
-# FailedCreate with the signature, vuln or provenance rule's message (the first refusal wins), a pod of it created fails
-# the case, the Deployment is deleted again, also when a step fails. The image is value unsigned, else the newest
-# drill-unsigned on GHCR (unsigned_image of ../lib.sh). SKIP when neither is there, with the command that builds them.
+# Supply chain drill, case b: the unsigned image in a real Deployment, not a dry run: its ReplicaSet reports
+# FailedCreate with the signature rule's message, a pod of it created fails the case, the Deployment is deleted again,
+# also when a step fails. The image is value unsigned, else the newest drill-unsigned on GHCR (unsigned_image of
+# ../lib.sh). SKIP when neither is there, with the command that builds them.
+
+# The Deployment is in namespace default, labelled svp-drill=supplychain-sig, under a copy of policy -sig alone
+# (sig_copy of ../lib.sh): -vuln and -prov refuse an unsigned image too and the API server returns the first refusal
+# of the three, so under the cluster's own policies a broken -sig rule would go unseen. The copy and its webhook are
+# gone before the test ends, also when a step fails.
 
 # Helpers, inputs and the verdict lines: ../lib.sh.
 apiVersion: chainsaw.kyverno.io/v1alpha1
@@ -11,7 +16,7 @@ metadata:
   labels:
     drill: supplychain
 spec:
-  description: (b) a Deployment of svp with the unsigned image creates no pod, its ReplicaSet refused by the image policies
+  description: (b) a Deployment with the unsigned image creates no pod, its ReplicaSet refused by the signature rule of a copy of policy -sig
   # Concurrent, so that Chainsaw runs it after case k, the drill's one test that is not (Chainsaw runs those first):
   # on the dev path k needs the policies in Audit, before any case puts them in Enforce. Still one test at a time:
   # execution.parallel is 1 in deploy/k8s/drills/.chainsaw.yaml.
@@ -56,13 +61,12 @@ spec:
         content: |
           . ../lib.sh
           webhooks_back
-  - name: b-unsigned-deployment
-    description: (b) Deployment svp/drill-supplychain-unsigned with the unsigned image, read until its ReplicaSet reports FailedCreate or a pod of it exists (90 s at most), then deleted with its ReplicaSet and pods
+  - name: b-sig-policy
+    description: (b) the unsigned image found; a copy svp-drill-only-sig of policy -sig alone (pods of namespace default labelled svp-drill=supplychain-sig) ready with its webhook
     try:
-    - continueOnError: true
-      script:
+    - script:
         shell: bash
-        timeout: 4m
+        timeout: 5m
         env: *env
         content: |
           . ../lib.sh
@@ -71,14 +75,39 @@ spec:
             skip "SUPPLYCHAIN_UNSIGNED (value unsigned) is not set and no drill-unsigned was found on GHCR ($(tail -n 1 "$work/unsigned.err" 2>/dev/null)); build the drill images ($rebuild)"
             exit 0
           fi
+          st_set unsigned "$unsigned"
+          sig_copy
+          ok "(b) $unsigned found; copy svp-drill-only-sig of policy -sig ready"
+    cleanup:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          delete_temp_policies
+  - name: b-unsigned-deployment
+    description: (b) Deployment default/drill-supplychain-unsigned with the unsigned image, read until a FailedCreate event of its ReplicaSet carries the signature rule's message or a pod of it exists (90 s at most), then deleted with its ReplicaSet and pods
+    try:
+    - continueOnError: true
+      script:
+        shell: bash
+        timeout: 4m
+        env: *env
+        content: |
+          . ../lib.sh
+          not_skipped "the unsigned image in a Deployment" || exit 0
+          unsigned=$(st unsigned)
           st_set deployment 1
-          {
+          # Created, not applied: one left by an interrupted run fails here (the finally step deletes it), so the
+          # Deployment, its uid and its ReplicaSet are this run's.
+          dep_uid=$({
             cat <<EOF
           apiVersion: apps/v1
           kind: Deployment
           metadata:
             name: $deploy_name
-            namespace: svp
+            namespace: $sig_ns
             labels:
               app.kubernetes.io/managed-by: $owner
           spec:
@@ -91,34 +120,44 @@ spec:
                 labels:
                   app.kubernetes.io/name: $deploy_name
                   app.kubernetes.io/managed-by: $owner
+                  svp-drill: $sig_label
           EOF
             pod_spec "$unsigned" | sed 's/^/    /'
-          } | kc apply -f - >/dev/null || fail "create deployment svp/$deploy_name"
-          msg=
+          } | kc create -f - -o jsonpath='{.metadata.uid}') || fail "create deployment $sig_ns/$deploy_name"
+          rule="image without a keyless signature by"
+          msgs= msg= rs=
           pods=0
           deadline=$((SECONDS + 90))
-          while [[ -z $msg && $pods == 0 ]] && ((SECONDS < deadline)); do
+          # Events of this run's ReplicaSet only, by its uid: its name is the same every run and events live an hour,
+          # so by name a refusal of an earlier run, under another rule, would count.
+          while [[ $msg != *"$rule"* && $pods == 0 ]] && ((SECONDS < deadline)); do
             sleep 3
-            msg=$(kc -n svp get events --field-selector reason=FailedCreate -o json | jq -r --arg d "$deploy_name-" '
-              [.items[] | select(.involvedObject.kind == "ReplicaSet" and (.involvedObject.name | startswith($d)))
-               | .message] | last // empty')
-            pods=$(kc -n svp get pods -l "app.kubernetes.io/name=$deploy_name" -o name | wc -l | tr -d ' ')
+            [ -n "$rs" ] || rs=$(kc -n "$sig_ns" get rs -l "app.kubernetes.io/name=$deploy_name" -o json |
+              jq -r --arg u "$dep_uid" '[.items[] | select(any(.metadata.ownerReferences[]?; .uid == $u))
+              | .metadata.uid] | first // empty')
+            [ -z "$rs" ] || msgs=$(kc -n "$sig_ns" get events -o json \
+              --field-selector "reason=FailedCreate,involvedObject.uid=$rs" | jq -r '.items[].message')
+            msg=$(grep -F -- "$rule" <<<"$msgs" | tail -n 1 || true)
+            [ -n "$msg" ] || msg=$(tail -n 1 <<<"$msgs")
+            pods=$(kc -n "$sig_ns" get pods -l "app.kubernetes.io/name=$deploy_name" -o name | wc -l | tr -d ' ')
           done
+          others=$(grep -vF -- "$rule" <<<"$msgs" | sort -u | paste -sd ';' - || true)
+          [[ $msg != *"$rule"* || -z $others ]] || ok "(b) its ReplicaSet was refused with other messages too: $others"
           # Foreground: no pod of it is left behind.
-          kc -n svp delete deployment "$deploy_name" --cascade=foreground --wait=true >/dev/null ||
-            fail "delete deployment svp/$deploy_name"
+          kc -n "$sig_ns" delete deployment "$deploy_name" --cascade=foreground --wait=true >/dev/null ||
+            fail "delete deployment $sig_ns/$deploy_name"
           rm -f "$state/deployment"
           if [[ -z $msg && $pods != 0 ]]; then
-            result FAIL "deployment svp/$deploy_name with $unsigned: Kyverno admitted it ($pods pod(s) created)"
+            result FAIL "deployment $sig_ns/$deploy_name with $unsigned: Kyverno admitted it ($pods pod(s) created)"
           elif [[ -z $msg ]]; then
-            result FAIL "deployment svp/$deploy_name with $unsigned: no FailedCreate event of its ReplicaSet within 90 s"
+            result FAIL "deployment $sig_ns/$deploy_name with $unsigned: no FailedCreate event of its ReplicaSet within 90 s"
           else
             out=$msg rc=1 ms=
-            refused "image without a keyless signature by"$'\n'"$(unsigned_others)" "deployment svp/$deploy_name with $unsigned: ReplicaSet FailedCreate"
+            refused "$rule" "deployment $sig_ns/$deploy_name with $unsigned: ReplicaSet FailedCreate"
             if [[ $pods == 0 ]]; then
-              result PASS "deployment svp/$deploy_name has no pod"
+              result PASS "deployment $sig_ns/$deploy_name has no pod"
             else
-              result FAIL "deployment svp/$deploy_name has no pod (got $pods)"
+              result FAIL "deployment $sig_ns/$deploy_name has no pod (got $pods)"
             fi
           fi
           finish
@@ -133,7 +172,7 @@ spec:
         content: |
           . ../lib.sh
           [ -n "$(st deployment)" ] || exit 0
-          kc -n svp delete deployment "$deploy_name" --ignore-not-found --wait=true >/dev/null ||
-            fail "delete deployment svp/$deploy_name: kubectl --context k3d-svp -n svp delete deployment $deploy_name"
+          kc -n "$sig_ns" delete deployment "$deploy_name" --ignore-not-found --wait=true >/dev/null ||
+            fail "delete deployment $sig_ns/$deploy_name: kubectl --context k3d-svp -n $sig_ns delete deployment $deploy_name"
           rm -f "$state/deployment"
-          ok "(b) deployment svp/$deploy_name deleted"
+          ok "(b) deployment $sig_ns/$deploy_name deleted"

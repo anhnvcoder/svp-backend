@@ -3,6 +3,11 @@
 # is admitted (SKIP while no pod of svp runs a GHCR image). The policy reads every image of the pod, so while the pod
 # runs an image outside every release source the prefix rule refuses first, whatever the ephemeral image.
 
+# Policy -sig alone refuses: -vuln and -prov refuse an unsigned image too and the API server returns the first refusal
+# of the three. So the unsigned image goes to a pod of namespace default, labelled svp-drill=supplychain-sig, with one
+# container running the first container's image of a running pod of svp, under a copy of -sig for such pods (sig_target
+# of ../lib.sh); the copy, its webhook and the pod are gone before the test ends, also on failure. The signed half: svp.
+
 # A script step: Chainsaw's patch sends a JSON merge patch, which would replace the pod's list of ephemeral containers
 # rather than add one as kubectl debug does.
 
@@ -59,8 +64,34 @@ spec:
         content: |
           . ../lib.sh
           webhooks_back
+  - name: h-sig-policy
+    description: (h) a pod of namespace default with the first container's image of a running pod of svp, and a copy of policy -sig alone for it, ready with its webhook
+    try:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          sig_target
+          ok "(h) pod $sig_ns/$(st sig-target) and copy svp-drill-only-sig of policy -sig ready"
+    cleanup:
+    - script:
+        shell: bash
+        timeout: 5m
+        env: *env
+        content: |
+          . ../lib.sh
+          delete_temp_policies
+    - script:
+        shell: bash
+        timeout: 3m
+        env: *env
+        content: |
+          . ../lib.sh
+          sig_target_down
   - name: h-ephemeral-unsigned
-    description: (h) an ephemeral container with the unsigned image in a running pod of svp, refused
+    description: (h) an ephemeral container with the unsigned image in that pod of namespace default, refused by the signature rule of policy -sig alone
     try:
     - continueOnError: true
       script:
@@ -69,12 +100,12 @@ spec:
         env: *env
         content: |
           . ../lib.sh
-          target_pod
+          sig_target_use
           bad_image
           ephemeral_rule
-          timed kc -n svp patch pod "$target" --subresource=ephemeralcontainers --type=strategic --dry-run=server \
+          timed kc -n "$sig_ns" patch pod "$target" --subresource=ephemeralcontainers --type=strategic --dry-run=server \
             -p "$(ephemeral "$bad")"
-          refused "$bad_rule${bad_others:+$'\n'$bad_others}" "ephemeral container $bad in pod svp/$target"
+          refused "$bad_rule" "ephemeral container $bad in pod $sig_ns/$target"
           finish
         check:
           ($error == null): true

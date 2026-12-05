@@ -78,3 +78,24 @@ Các dòng dưới đây nguyên văn từ ADR, rút ra để ADR không vượt
   workflow build, cùng bước của tenant (`sign-image.sh`) cầm `id-token`. L3 cần reusable workflow tách khỏi repo build (F); spike
   [`reusable-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/reusable-spike) cho thấy Kyverno v1.19.1 không tách được repo gọi ở phép
   chữ ký và `vuln` khi SAN chung, nên F để lại.
+
+## Nguồn
+
+Mục Nguồn nguyên văn từ ADR, rút ra để ADR không vượt giới hạn dòng.
+
+Đọc ngày 2026-11-01.
+
+- Spike `svp-labs`: [`attest-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/attest-spike),
+  [`bundle-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/bundle-spike),
+  [`reusable-spike`](https://github.com/anhnvcoder/svp-labs/tree/main/reusable-spike) (lệnh, output, version, giới hạn).
+- `actions/attest` (v4.2.2; `push-to-registry`, quyền `attestations: write`): <https://github.com/actions/attest>
+- GitHub Docs, "Artifact attestations" (SLSA v1.0 Build L2; reusable workflow cho L3):
+  <https://docs.github.com/en/actions/concepts/security/artifact-attestations>
+- SLSA v1.2, "Build: Requirements for producing artifacts": <https://slsa.dev/spec/v1.2/build-requirements>
+- Kubernetes, "Dynamic Admission Control", Timeouts (1–30 s):
+  <https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#timeouts>
+- Kyverno PR #18049 "extract newest attestation for ImageValidatingPolicy": <https://github.com/kyverno/kyverno/pull/18049>; v1.19.2 release
+  notes: <https://github.com/kyverno/kyverno/releases/tag/v1.19.2>
+- OCI Distribution Spec v1.1, referrers tag schema (tag dự phòng `sha256-<digest>`):
+  <https://github.com/opencontainers/distribution-spec/blob/main/spec.md#referrers-tag-schema>
+- ORAS, `oras manifest delete`: <https://oras.land/docs/commands/oras_manifest_delete>

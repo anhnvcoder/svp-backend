@@ -416,26 +416,62 @@ unsigned_image() {
 
 # bad_image: the image h and i send as "unsigned", with bad_rule the message of policy -sig that refuses it: the
 # unsigned image (unsigned_image; the signature rule), or the dev image of the local registry when there is none (the
-# prefix rule). bad_others: the messages of the other policies that refuse it, one per line (refused takes any).
-# Case h then calls ephemeral_rule, for the images its target pod runs already.
+# prefix rule). Case h then calls ephemeral_rule, for the images its target pod runs already.
 bad_image() {
   bad=$(unsigned_image)
   if [ -n "$bad" ]; then
     bad_rule="image without a keyless signature by"
-    bad_others=$(unsigned_others)
   else
     bad=$(local_image)
-    bad_rule="image not allowed in namespace svp"
-    # No policy but -sig matches an image outside the release sources.
-    bad_others=
+    bad_rule="image not allowed in namespace $sig_ns"
   fi
 }
 
-# unsigned_others: the messages with which policies -vuln and -prov (when preflight found it) refuse an image of a
-# release source without a signature or any attestation, one per line.
-unsigned_others() {
-  echo "image without a vuln attestation signed by"
-  [ "$(st provenance)" != yes ] || echo "image without a provenance attestation signed by"
+# The -sig copy (cases b, h, i): the API server returns the first refusal of the webhooks it calls in parallel, and
+# -vuln and -prov refuse an unsigned image too. These cases therefore send their pods to a copy of -sig alone, which
+# selects the pods of namespace $sig_ns labelled svp-drill=$sig_label; the cluster's own policies select svp only.
+sig_ns=default
+sig_label=supplychain-sig
+
+# sig_copy: chart svp-policy rendered as svp-drill-only (Enforce, no provenance, namespace $sig_ns, that label), only
+# its -sig policy kept, applied and ready with its webhook. delete_temp_policies removes it.
+sig_copy() {
+  hc template svp-drill-only "$repo_root/deploy/helm/svp-policy" --set imageVerification.mode=Enforce \
+    --set imageVerification.requireProvenance=false --set "imageVerification.namespace=$sig_ns" \
+    --set name=svp-drill-only --set-json "objectSelector={\"matchLabels\":{\"svp-drill\":\"$sig_label\"}}" |
+    awk '/^---/ { if (keep) printf "%s", doc; doc = ""; keep = 0 } { doc = doc $0 "\n" } /^  name: .*-sig$/ { keep = 1 }
+      END { if (keep) printf "%s", doc }' >"$work/policy.yaml" || fail "render chart svp-policy as svp-drill-only"
+  [ -s "$work/policy.yaml" ] || fail "find policy svp-drill-only-sig in the render of chart svp-policy"
+  apply_policy "$work/policy.yaml" "$sig_ns"
+}
+
+# sig_target (cases h, i): a pod of namespace $sig_ns that runs the first image of the Running pod of svp target_pod
+# finds, then sig_copy; the pod comes first, as the copy would judge it. Recorded first, so sig_target_down deletes it
+# whatever happens.
+sig_target() {
+  local name=drill-supplychain-$CASE image
+  target_pod
+  image=$(kc -n svp get pod "$target" -o jsonpath='{.spec.containers[0].image}') ||
+    fail "read the first image of pod svp/$target"
+  st_set sig-target "$name"
+  pod "$name" "$sig_ns" "$image" "$sig_label" | kc apply -f - >/dev/null || fail "create pod $sig_ns/$name"
+  sig_copy
+}
+
+# sig_target_down: pod sig_target made deleted.
+sig_target_down() {
+  [ -n "$(st sig-target)" ] || return 0
+  kc -n "$sig_ns" delete pod "$(st sig-target)" --ignore-not-found --now --wait=true >/dev/null ||
+    fail "delete pod $sig_ns/$(st sig-target): kubectl --context k3d-svp -n $sig_ns delete pod $(st sig-target)"
+  rm -f "$state/sig-target"
+  ok "($CASE) pod $sig_ns/drill-supplychain-$CASE deleted"
+}
+
+# sig_target_use (cases h, i): target and target_container name the pod sig_target made.
+sig_target_use() {
+  target=$(st sig-target)
+  [ -n "$target" ] || fail "pod of namespace $sig_ns made by the setup step of case $CASE"
+  target_container=c
 }
 
 # target_pod: target, a Running pod of svp, and target_container, its first container, for cases h and i.
@@ -446,14 +482,14 @@ target_pod() {
   target_container=$(kc -n svp get pod "$target" -o jsonpath='{.spec.containers[0].name}')
 }
 
-# foreign_images POD: the images of pod POD of svp (its containers, init containers and ephemeral containers) that the
-# policy's first check refuses, one per line: not <imagePrefix><name>[:tag]@sha256:<64 hex> of a release source (the
-# dev path's k3d-svp-registry:5111/… images, for one).
+# foreign_images POD: the images of pod POD of namespace $sig_ns (its containers, init containers and ephemeral
+# containers) that the policy's first check refuses, one per line: not <imagePrefix><name>[:tag]@sha256:<64 hex> of a
+# release source (the dev path's k3d-svp-registry:5111/… images, for one).
 foreign_images() {
   local images image
-  images=$(kc -n svp get pod "$1" -o json |
+  images=$(kc -n "$sig_ns" get pod "$1" -o json |
     jq -r '.spec | ((.containers // []) + (.initContainers // []) + (.ephemeralContainers // []))[].image') ||
-    fail "read the images of pod svp/$1"
+    fail "read the images of pod $sig_ns/$1"
   while IFS= read -r image; do
     [ -n "$image" ] || continue
     [[ $image =~ ^([a-z0-9._/-]+)(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] &&
@@ -462,16 +498,16 @@ foreign_images() {
   done <<<"$images"
 }
 
-# ephemeral_rule (case h, after target_pod and bad_image): policy -sig reads every image of the pod, so when pod target
-# runs an image outside every release source its first check (the prefix rule) refuses the ephemeral container whatever
-# its image: bad_rule becomes the prefix rule. Case i needs none of this: it sets the image of the pod's one container,
-# so the pod it sends keeps no image of before.
+# ephemeral_rule (case h, after sig_target_use and bad_image): policy -sig reads every image of the pod, so when pod
+# target runs an image outside every release source its first check (the prefix rule) refuses the ephemeral container
+# whatever its image: bad_rule becomes the prefix rule. Case i needs none of this: it sets the image of the pod's one
+# container, so the pod it sends keeps no image of before.
 ephemeral_rule() {
   local foreign
   foreign=$(foreign_images "$target") || exit 1
   [ -n "$foreign" ] || return 0
-  bad_rule="image not allowed in namespace svp"
-  ok "($CASE) pod svp/$target runs images outside every release source ($(paste -sd ' ' - <<<"$foreign")): the prefix rule refuses first"
+  bad_rule="image not allowed in namespace $sig_ns"
+  ok "($CASE) pod $sig_ns/$target runs images outside every release source ($(paste -sd ' ' - <<<"$foreign")): the prefix rule refuses first"
 }
 
 # ephemeral IMAGE (case h): the patch that adds ephemeral container drill-debug with IMAGE to pod target, as kubectl
