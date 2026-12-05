@@ -72,7 +72,7 @@
     {
       "type": "timeseries",
       "title": "Consumer lag by group (max over partitions)",
-      "description": "Alert KafkaConsumerLagHigh: > 0 for 2 m (media-worker 20 m).",
+      "description": "Alert KafkaConsumerLagHigh pages on no progress, not on this line: a partition with lag whose committed offset stays still for 2 m, or a topic backlog growing for ~10 m (media-worker: > 0 for 20 m).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

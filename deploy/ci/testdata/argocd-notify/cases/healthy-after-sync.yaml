@@ -1,0 +1,46 @@
+# A commit synced; the root Progressing while the waves come up, then Healthy.
+# The sync of the commit runs (the root still Healthy from the commit before).
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Progressing
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

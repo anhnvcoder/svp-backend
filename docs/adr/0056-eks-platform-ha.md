@@ -174,3 +174,7 @@ Phụ lục: [`appendix/0056-eks-platform-ha.md`](appendix/0056-eks-platform-ha.
 - §3: [0065](0065-argocd-eks-capability.md): Argo CD trên `eks` chạy ở control plane của AWS (EKS Capability), không còn pod Argo CD trên node `system` khi thay đổi hiện thực; tới đó §3 giữ nguyên.
 - §6: [0072](0072-pod-operations.md): service `spreadAcrossNodes` trên EKS trải zone `DoNotSchedule` với `minDomains` = số AZ (`zoneSpread` ở lớp `platforms/eks/`), không còn `ScheduleAnyway`: pod chờ thay vì dồn vào một zone, Pending khi một AZ hết chỗ hay Karpenter chưa mở được node ở zone đó; Envoy, Kyverno giữ `ScheduleAnyway`.
 - §6: [0074](0074-cost-uptime.md): blackbox exporter của eks (`blackbox-exporter-public`) 2 replica, PDB `maxUnavailable: 1`, trải zone như §6.
+- §1, §3: [0091](0091-karpenter-request-below-limit.md): Karpenter controller request 250m CPU, limit giữ 1 CPU, memory 1Gi
+  request = limit; cỡ nhóm `system` không còn tính trên request 1 CPU mỗi replica mà giữ bằng phép kiểm offline tải không
+  nhường được của một node (`deploy/ci/system-node-check.sh`, **Bảng add-on** `deploy/ci/system-node.json`), bảng tính phụ
+  lục §3 thành lịch sử.

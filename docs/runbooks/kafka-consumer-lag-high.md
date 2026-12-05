@@ -8,17 +8,27 @@
 
 ## Ý nghĩa và tác động tới người dùng
 
-Consumer group có lag > 0 (ít nhất một record chưa commit) kéo dài: số lấy từ broker (`kafka_consumer_group_lag_ratio`, lag
-từng partition mà receiver `kafka_metrics` của Collector đọc mỗi 15 s bằng user `svp-otelcol`; tên Prometheus có hậu tố `_ratio` vì
-receiver ghi đơn vị `1`). Lag > 0 bắt cả một record kẹt mãi, không chờ backlog hàng trăm
-([ADR-0011](../adr/0011-observability-stage3.md) §8).
+Consumer group không theo kịp: không tiến, hay backlog tăng mãi. Số lấy từ broker: receiver `kafka_metrics` của
+Collector đọc mỗi 15 s bằng user `svp-otelcol` lag (`kafka_consumer_group_lag_ratio`) và offset đã commit
+(`kafka_consumer_group_offset_ratio`) của từng partition, cùng tổng lag mỗi topic (`kafka_consumer_group_lag_sum_ratio`);
+tên Prometheus có hậu tố `_ratio` vì receiver ghi đơn vị `1` ([ADR-0092](../adr/0092-kafka-lag-alert-progress.md)).
 
-| Biến thể | Group | `for` | Đọc topic | Người dùng thấy khi kẹt |
+Lag > 0 một mình không phải tín hiệu: consumer theo kịp vẫn luôn có vài record chờ lần commit kế khi traffic đều
+(engagement-service gom lô tới 1 s). Biến thể 1 cháy theo một trong hai nhánh; nhãn của cảnh báo không nói nhánh nào,
+lệnh tách ở "Kiểm tra nhanh":
+
+- **Đứng:** một partition có lag > 0 mà offset đã commit không đổi ở mọi mẫu của 2 phút (cửa sổ 140 s, ít nhất 9
+  mẫu). Bắt cả một record kẹt mãi, và consumer chết: group 0 member không commit gì, offset đứng.
+- **Tụt lại:** offset vẫn tiến nhưng backlog của một topic tăng: mọi mẫu của 5 phút gần nhất cao hơn trung bình 5 phút
+  trước, và 5 phút trước cũng thế so với 5 phút trước nữa. Cháy khoảng 10 phút sau khi backlog bắt đầu tăng; lag dao
+  động quanh một mức, hay traffic nhảy lên một lần, không cháy.
+
+| Biến thể | Group | Cháy khi | Đọc topic | Người dùng thấy khi kẹt |
 | --- | --- | --- | --- | --- |
-| 1 | `video-service` | 2 m | `media.transcodes.v1` | Video đứng `PROCESSING`, không thành `READY`/`FAILED`; `VideoReadyLatencyBudgetBurn` cháy theo |
-| 1 | `feed-service` | 2 m | `video.lifecycle.v1`, `user.follows.v1` | Video mới không vào feed following, follow/unfollow không đổi feed (NFR độ tươi 10 s) |
-| 1 | `engagement-service` | 2 m | `engagement.views.v1` | Lượt xem không tăng trong `stats` |
-| 2 | `media-worker` | 20 m | `video.lifecycle.v1` | Video không được transcode; 20 phút vì một lần transcode hợp lệ giữ record tới 15 phút |
+| 1 | `video-service` | Đứng 2 m hay tụt lại ~10 m | `media.transcodes.v1` | Video đứng `PROCESSING`, không thành `READY`/`FAILED`; `VideoReadyLatencyBudgetBurn` cháy theo |
+| 1 | `feed-service` | Đứng 2 m hay tụt lại ~10 m | `video.lifecycle.v1`, `user.follows.v1` | Video mới không vào feed following, follow/unfollow không đổi feed (NFR độ tươi 10 s) |
+| 1 | `engagement-service` | Đứng 2 m hay tụt lại ~10 m | `engagement.views.v1` | Lượt xem không tăng trong `stats` |
+| 2 | `media-worker` | Lag > 0 suốt 20 m | `video.lifecycle.v1` | Video không được transcode; 20 phút vì một lần transcode hợp lệ giữ record tới 15 phút |
 
 Nếu broker chết hay Collector không đọc được broker (mật khẩu, CA, NetworkPolicy), metric mất và cảnh báo **không** cháy (hay tự
 hết): không có cảnh báo lag không có nghĩa là pipeline chạy. Collector đọc được broker khi
@@ -39,6 +49,10 @@ make ps
 make logs SVC=feed-service | grep -E 'kafka handler failed, retrying|dead-letter|kafka fetch error'
 # lag theo group và topic
 curl -sG "$PROM/api/v1/query" --data-urlencode 'query=max by (group, topic) (kafka_consumer_group_lag_sum_ratio)' | jq -c '.data.result[] | [.metric.group, .metric.topic, .value[1]]'
+# nhánh "đứng": partition có số lần offset đổi trong 140 s là 0 mà lag > 0
+curl -sG "$PROM/api/v1/query" --data-urlencode 'query=changes(kafka_consumer_group_offset_ratio{group="feed-service"}[140s])' | jq -c '.data.result[] | [.metric.topic, .metric.partition, .value[1]]'
+# nhánh "tụt lại": tổng lag mỗi topic 5 phút gần nhất (thấp nhất) so với 5 phút trước (trung bình)
+curl -sG "$PROM/api/v1/query" --data-urlencode 'query=min_over_time(kafka_consumer_group_lag_sum_ratio{group="feed-service"}[5m]) - avg_over_time(kafka_consumer_group_lag_sum_ratio{group="feed-service"}[5m] offset 5m)' | jq -c '.data.result[] | [.metric.topic, .value[1]]'
 ```
 
 k3d (EKS: cùng lệnh với context của cluster EKS, người học chạy):
@@ -89,8 +103,9 @@ make smoke          # compose: upload tới READY, feed, view (LOCAL LAB ONLY)
 make k8s-smoke      # k3d
 ```
 
-`TOTAL-LAG` 0 và `#MEMBERS` ≥ 1; cảnh báo hết ở lần đánh giá kế khi lag về 0. Với video-service và media-worker, mọi video kẹt
-phải tới `READY` hay `FAILED` (`make smoke` chứng minh luồng mới chạy; video cũ kiểm theo id trong log).
+`TOTAL-LAG` 0 và `#MEMBERS` ≥ 1. Nhánh "đứng" hết ở lần đánh giá kế khi offset tiến hay lag về 0; nhánh "tụt lại"
+hết khi backlog thôi tăng. Với video-service và media-worker, mọi video kẹt phải tới `READY` hay `FAILED` (`make smoke`
+chứng minh luồng mới chạy; video cũ kiểm theo id trong log).
 
 ## Leo thang
 
@@ -104,8 +119,9 @@ phải tới `READY` hay `FAILED` (`make smoke` chứng minh luồng mới chạ
 ## Liên kết
 
 - Dashboard: `svp-pipeline`.
-- ADR: [ADR-0011](../adr/0011-observability-stage3.md) §8, §11; [ADR-0008](../adr/0008-async-upload-pipeline-stage2a.md)
+- ADR: [ADR-0092](../adr/0092-kafka-lag-alert-progress.md) (hai nhánh của biến thể 1),
+  [ADR-0011](../adr/0011-observability-stage3.md) §8, §11; [ADR-0008](../adr/0008-async-upload-pipeline-stage2a.md)
   (pipeline upload); [ADR-0017](../adr/0017-gitops-capacity-media-worker-max2.md) (media-worker tối đa 2).
-- Diễn tập gần nhất: không có diễn tập giữ lag đủ 2 m/20 m để cảnh báo cháy. `drill-kill-worker` (worker bị kill giữa
+- Diễn tập gần nhất: không có diễn tập giữ group đứng 2 m hay lag 20 m để cảnh báo cháy. `drill-kill-worker` (worker bị kill giữa
   lúc transcode, video vẫn `READY` đúng một lần) và `drill-k8s-keda N=9` của bài lab `drills/` của `svp-labs` (k3d: lag đỉnh, KEDA scale lên 2 rồi về 1) tạo
   lag ngắn.

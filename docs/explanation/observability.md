@@ -23,8 +23,8 @@ service nào mở `/metrics` hay pprof.
   DESCRIBE 8 topic và 4 group nên Collector không đọc hay ghi được record nào. Biến cùng tên ở compose, k3d và EKS:
   `SVP_OTELCOL_KAFKA_BROKERS`, `SVP_OTELCOL_KAFKA_CA_FILE` (`/etc/svp-ca/ca.crt` ở local, rỗng trên EKS: root hệ thống),
   `SVP_KAFKA_OTELCOL_PASSWORD`. Client của receiver tạo ở lần scrape đầu, nên broker không tới được chỉ làm hỏng scrape của receiver này.
-  Dashboard, rule, runbook và drill dùng `kafka_consumer_group_lag_ratio`, `kafka_consumer_group_lag_sum_ratio`, `kafka_brokers` (nhãn
-  `kafka_cluster_alias="svp"`).
+  Dashboard, rule, runbook và drill dùng `kafka_consumer_group_lag_ratio`, `kafka_consumer_group_lag_sum_ratio`,
+  `kafka_consumer_group_offset_ratio`, `kafka_brokers` (nhãn `kafka_cluster_alias="svp"`).
 - **Profile `obs`** (`make up OBS=lgtm`) thêm `lgtm` (Grafana `127.0.0.1:3000` cùng Prometheus giữ 30 ngày, Loki, Tempo,
   Pyroscope; 5 service đẩy profile tới `lgtm:4040`, media-worker không), `alertmanager` (`127.0.0.1:9093`, gửi `severity=page` tới
   Telegram khi `.env` có bot), `blackbox` (probe uptime, không publish cổng, [`cost-and-uptime.md`](cost-and-uptime.md)) và

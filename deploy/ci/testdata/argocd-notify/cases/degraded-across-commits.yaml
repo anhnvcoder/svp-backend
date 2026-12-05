@@ -1,0 +1,61 @@
+# The root Degraded at one commit, then the next commit syncs and leaves it Degraded: failure on the next
+# commit too, not pending (the status checked is the newest of the commit the snapshot is at).
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Degraded
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Degraded
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    syncResult:
+      revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Degraded
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    syncResult:
+      revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    syncResult:
+      revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

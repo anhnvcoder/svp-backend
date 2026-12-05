@@ -1,0 +1,27 @@
+{
+  "description": "Add-on table of the tests of system-node-check.sh: round numbers, one DaemonSet and one Deployment of add-ons.",
+  "node": {
+    "instance_type": "t4g.test",
+    "allocatable": {"cpu": "1000m", "memory": "1000Mi"},
+    "count": {"stg": 2}
+  },
+  "preemptor": {"priority_class": "agent-high"},
+  "priority_classes": {"agent-high": 100000000},
+  "addons": [
+    {
+      "addon": "agent",
+      "addon_version": "v1.0.0-eksbuild.1",
+      "pods": [
+        {"kind": "DaemonSet", "name": "agent", "priority_class": "agent-high", "requests": {"cpu": "100m", "memory": "100Mi"}}
+      ]
+    },
+    {
+      "addon": "dns",
+      "addon_version": "v1.0.0-eksbuild.1",
+      "pods": [
+        {"kind": "Deployment", "name": "dns", "replicas": 3, "priority_class": "system-cluster-critical",
+         "requests": {"cpu": "50m", "memory": "10Mi"}}
+      ]
+    }
+  ]
+}

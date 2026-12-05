@@ -1,0 +1,45 @@
+# A sync that fails: failure, whatever the health of what still runs.
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Failed
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: failure
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Degraded
+  operationState:
+    phase: Failed
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

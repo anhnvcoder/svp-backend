@@ -816,6 +816,44 @@ npm ở `svp-frontend` (`make lockfile-scan`) không thuộc luật này.
     không bao giờ một tên ngắn mà Argo CD có thể phân giải thành tag cùng tên. Argo Rollouts nhận đúng một plugin traffic router trên mỗi kiến trúc, asset build cho nó, cả hai thuộc một release. `gitops-check.sh --root GITOPS_DIR` chạy riêng bước 1 và 2 (test của chúng, không mạng).
   - Bước 4: render bằng `helm template --include-crds` mọi component của `components.json` với values `base/` của nó (chart upstream ở version ghim, chart của repo này ở mỗi revision; một component không chạy trên k3d, nền tảng của đường dev, thì dùng values của nền tảng của nó), và Argo CD như `argocd/bootstrap.json` cài nó, rồi lại với `argo-cd.yaml` của mỗi nền tảng, như `deploy/k8s/gitops.sh` cài nó ở đó. Policy `images-pinned` giữ mọi image của các render đó theo đúng một digest. Dưới policy, một phép quét text của các render (`image_refs`) tìm mọi tham chiếu image khác không có digest làm nó fail như ngoài policy.
     Mỗi môi trường chạy các image build một lần cho `base`: mỗi component có values của một nền tảng (`platforms/<platform>/`) được render lại với chúng, và render đó không chạy phiên bản khác (tag hay digest) của một image mà `base` chạy, dù nó có thể chạy ít hơn hay khác (object store của cloud thay cho của cluster, một controller của cloud); mỗi component có overlay ở `envs/<env>/` được render lại với nó sau đó, và các image của render đó, gồm cả image của các service, phải đúng là của render mà nó thêm lên (của nền tảng, nếu không thì của `base`), so trên các image mà `image_refs` đọc.
+  - Bước 4, node `system` (`deploy/ci/system-node-check.sh`): với mỗi môi trường chạy trên `eks` (cả lượt render với
+    `grafanaUrl ""`), tính **tải không nhường được** của một node thuộc node group `system`: phần agent GuardDuty
+    (DaemonSet add-on có PriorityClass riêng) không đẩy ra được để tự có chỗ. Tải phải không vượt allocatable của node,
+    xét CPU và memory riêng. Hai nguồn: render mà Argo CD sẽ cài ở môi trường đó (overlay của env, không thì của nền
+    tảng, không thì `base`, như `--images`) và bảng add-on `deploy/ci/system-node.json`. Bảng giữ loại máy, allocatable,
+    số node `system` mỗi env và pod của các add-on EKS mà không render nào có; mỗi số kèm `addon_version` và URL nguồn,
+    số không có nguồn công khai ghi `estimate` kèm lý do.
+    Tải một node gồm: mọi DaemonSet (của render và add-on, gồm chính agent); Karpenter controller, một replica mỗi node;
+    mỗi Deployment, StatefulSet có priority bằng hay cao hơn priority của agent, ⌈replica / số node⌉ × request. Pod có
+    priority thấp hơn không tính (agent đẩy ra được); pod buộc chạy trên node của Karpenter (`nodeSelector` hay
+    `nodeAffinity` bắt buộc với `karpenter.sh/nodepool`) cũng không. Request của pod tính như scheduler: container không
+    có request thì lấy limit, init container chạy một mình, sidecar native cộng như container thường. Priority đọc từ
+    hai class có sẵn của Kubernetes, `PriorityClass` trong render và `priority_classes` của bảng; pod không khai class
+    là 0 (hay giá trị của class `globalDefault`); class không ai định nghĩa thì đỏ.
+    Mỗi env in một dòng `ok` với tải CPU, memory của một node và allocatable. Vượt thì dòng `FAIL` nêu env, tải,
+    allocatable và năm pod góp nhiều nhất ở tài nguyên vượt; env không chạy `eks` in dòng `skip`. `--images` không chạy
+    phép này.
+    Sửa `system-node.json` trong cùng đợt với thay đổi ở repo hạ tầng (`svp-infra`, `aws/modules/eks`) mà nó tả: nâng
+    `addon_version` của một add-on (đọc lại request ở chart, manifest hay tài liệu của version mới, sửa số và URL), đổi
+    `system_node_instance_type` (allocatable mới theo công thức reserve của AMI EKS mà bảng dẫn nguồn) hay `az_count`
+    của một env (số node). Check của `svp-gitops` dùng bảng của bản checker đang ghim, nên số mới tới đó qua một bản
+    phát hành checker. Test: `deploy/ci/testdata/system-node/system-node-check-test.sh` (`gitops-check-test.sh` gọi nó),
+    trên render nhỏ viết trong test và `stg2/`, node `system` của stg khi Karpenter request bằng limit.
+  - Bước 4, commit status của root (`deploy/ci/argocd-notify-check.sh GITOPS_DIR [RENDER]`): mỗi cây một lần (cây,
+    hay commit mà một env ghim), trên render Argo CD với `platforms/eks/argo-cd.yaml`, kiểm trigger và template của
+    ConfigMap `argocd-notifications-cm` cho ra commit status `argocd/<env>` như mong đợi. Mỗi ca ở
+    `deploy/ci/testdata/argocd-notify/cases/` là một dãy snapshot của root (`app.yaml` cộng một `status`), mỗi snapshot
+    ghi `# want:` status mới nhất của commit mà root đang ở (`status.sync.revision`): `pending`, `success`, `failure`,
+    hay `-` khi chưa có.
+    CLI Argo CD trong image mà `global.image` của `base/argo-cd.yaml` ghim (`argocd admin notifications trigger run`,
+    container `--network none`) đánh giá `when` của từng trigger trên từng snapshot; ConfigMap bỏ các khoá `service.*`
+    (đánh giá trigger không cần notifier, notifier GitHub đòi khoá thật). Script áp luật của notifications-engine: điều
+    kiện có `oncePer` gửi một lần mỗi giá trị của nó, điều kiện không có gửi mỗi lần đổi false sang true. Hai trigger
+    gửi hai state khác nhau tới một commit trong cùng snapshot là đỏ, vì engine chạy trigger không theo thứ tự cố định.
+    `oncePer` và `revisionPath` của template phải là field thường (`app.status.sync.revision`,
+    `{{.app.status.sync.revision}}`); dạng khác thì đỏ, không đoán. Mỗi ca in một dòng `ok` với dãy status, sai thì dòng
+    `FAIL` nêu dãy có được và dãy mong đợi. Không chạy ở lượt `grafanaUrl ""` và `--images`. Thêm hay đổi trigger thì
+    thêm ca. Test: `gitops-check-test.sh` chạy script trên ConfigMap viết trong test.
   - Bước 5: `deploy/ci/values-check.sh --gitops` trên các file image đổi từ commit BASE tới HEAD của GITOPS_DIR (mọi file khi không có BASE): bản phát hành đã ký, attestation `vuln`, và build provenance mà policy của môi trường đòi. Với bản phát hành đã kiểm provenance, `image.tag` phải là 12 hex của commit mà provenance nêu (`tag_provenance_mismatch` của `common.sh`); ở môi trường đòi provenance, một lần kiểm bản phát hành không nêu commit provenance cũng fail.
   - `gitops-check.sh --images GITOPS_DIR ENV OUT`: chạy bước 1–4 như thường (cùng render, `pin_check` vẫn kiểm), rồi ghi
     vào OUT, sắp và bỏ trùng, mọi tham chiếu image (`image_refs`) của bản render nền tảng `eks` của ENV (overlay của

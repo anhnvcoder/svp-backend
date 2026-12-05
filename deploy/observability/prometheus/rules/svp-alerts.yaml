@@ -15,18 +15,40 @@
 groups:
   - name: svp-alerts
     rules:
-      # Consumer group lag per partition, read from Kafka by the Collector's kafka_metrics receiver. Lag > 0 catches
-      # even one stuck record; the duration says the backlog lasts. media-worker holds a record for a whole transcode
-      # (up to 15 minutes per attempt), so its group gets 20 minutes.
+      # Consumer group lag and committed offset per partition, read by the Collector's kafka_metrics receiver. A
+      # consumer that keeps up still shows a few records of lag under steady traffic (they wait for the next commit),
+      # so lag alone is no signal; the page is on a group that does not make progress. Two branches:
+
+      # Stalled: a partition whose lag stayed above 0 while its committed offset did not move, in every sample of
+      # 2 minutes (window 140 s, at least 9 samples, as BackgroundLoopStalled). One stuck record pages; a dead
+      # consumer (0 members) commits nothing, so it is caught here too.
+
+      # Falling behind: offsets move but the backlog of a topic keeps growing. Every sample of the last 5 minutes is
+      # above the previous 5 minutes' mean, and the same one step earlier. Steady lag goes up and down around its mean
+      # and a single jump in traffic lifts it once, so neither passes both; a consumer slower than its producers does.
       - alert: KafkaConsumerLagHigh
         expr: >-
-          max by (group) (kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}) > 0
-        for: 2m
+          max by (group) (
+            (min_over_time(kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[140s]) > 0)
+            and (changes(kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[140s]) == 0)
+            and (count_over_time(kafka_consumer_group_offset_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[140s]) >= 9)
+            and (timestamp(kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}) > time() - 45)
+          )
+          or
+          max by (group) (
+            (min_over_time(kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[5m])
+              > avg_over_time(kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[5m] offset 5m))
+            and (min_over_time(kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[5m] offset 5m)
+              > avg_over_time(kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}[5m] offset 10m))
+            and (timestamp(kafka_consumer_group_lag_sum_ratio{kafka_cluster_alias="svp",group=~"video-service|feed-service|engagement-service"}) > time() - 45)
+          )
         labels:
           severity: page
         annotations:
-          summary: "Kafka consumer group {{ $labels.group }} has had lag for 2 minutes"
+          summary: "Kafka consumer group {{ $labels.group }} is not keeping up: no progress for 2 minutes, or its backlog grew for 10"
           runbook_url: "https://github.com/anhnvcoder/svp-backend/blob/main/docs/runbooks/kafka-consumer-lag-high.md"
+      # media-worker holds a record for a whole transcode (up to 15 minutes per attempt), so its group pages on any lag
+      # that lasts 20 minutes.
       - alert: KafkaConsumerLagHigh
         expr: >-
           max by (group) (kafka_consumer_group_lag_ratio{kafka_cluster_alias="svp",group="media-worker"}) > 0

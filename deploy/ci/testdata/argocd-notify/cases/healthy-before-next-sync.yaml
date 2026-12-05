@@ -1,0 +1,76 @@
+# The root turns Healthy in the moment it sees the next commit, before the sync of that commit starts: no success
+# on a commit not synced yet.
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  health:
+    status: Progressing
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: -
+status:
+  sync:
+    status: OutOfSync
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    syncResult:
+      revision: 7ddcc6f0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+---
+# want: pending
+status:
+  sync:
+    status: Synced
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Healthy
+  operationState:
+    phase: Running
+    operation:
+      sync:
+        revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    syncResult:
+      revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+---
+# want: success
+status:
+  sync:
+    status: Synced
+    revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded
+    operation:
+      sync:
+        revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    syncResult:
+      revision: b0b0b0b0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
