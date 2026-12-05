@@ -50,6 +50,23 @@ case "$1 $2" in
   commit=${4#*/commits/}
   cat "$FAKE_GH_DIR/statuses/${commit%%/*}.json"
   ;;
+# pr view: the next line of views (the last again once none is left; a line "error" fails, as a host that does not
+# answer); pr checks: checks.json; pr merge without --auto: fails saying the text of merge-error when that file exists.
+"pr view")
+  n=$(($(cat "$FAKE_GH_DIR/views.n" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"$FAKE_GH_DIR/views.n"
+  line=$(sed -n "${n}p" "$FAKE_GH_DIR/views")
+  [ -n "$line" ] || line=$(tail -n 1 "$FAKE_GH_DIR/views")
+  [ "$line" != error ] || exit 1
+  echo "$line"
+  ;;
+"pr checks") cat "$FAKE_GH_DIR/checks.json" ;;
+"pr merge")
+  if [ -f "$FAKE_GH_DIR/merge-error" ] && [[ " $* " != *" --auto "* ]]; then
+    cat "$FAKE_GH_DIR/merge-error" >&2
+    exit 1
+  fi
+  ;;
 *) exit 1 ;;
 esac
 EOF
@@ -283,6 +300,109 @@ check "promote_image_row: web links to svp-frontend" has "$work/guard.out" \
 refused "promote_image_row: a repository that is no ghcr.io image" \
   "image 'docker.io/library/nginx' of web is no ghcr.io/<owner>/<repo>/<name>" \
   promote_image_row web docker.io/library/nginx "${c2:0:12}" "$digest_b"
+
+# --- promote_merge REPO PR HEAD: pull request 215 at head_a. merging CLEAN LIMIT VIEW...: promote_merge on a machine
+# with no wait between reads, CLEAN and LIMIT its seconds, the fake gh answering pr view with VIEW... in turn (a view is
+# STATE HEAD MERGE_STATE, or error); output in guard.out. The required checks pass unless a case says otherwise.
+head_a=$(printf 'a%.0s' $(seq 40)) head_b=$(printf 'b%.0s' $(seq 40))
+pr_url=https://github.com/anhnvcoder/svp-gitops/pull/215
+merging() {
+  local clean=$1 limit=$2 v s h m rc=0
+  shift 2
+  : >"$work/gh/views" && rm -f "$work/gh/views.n"
+  for v in "$@"; do
+    if [ "$v" = error ]; then
+      echo error
+    else
+      read -r s h m <<<"$v"
+      jq -cn --arg s "$s" --arg h "$h" --arg m "$m" '{state: $s, headRefOid: $h, mergeStateStatus: $m}'
+    fi >>"$work/gh/views"
+  done
+  fresh
+  on env SVP_PROMOTE_POLL=0 SVP_PROMOTE_CLEAN="$clean" SVP_PROMOTE_LIMIT="$limit" \
+    "$BASH" -c '. "$0"; promote_merge "$@"' "$tree/deploy/ci/common.sh" anhnvcoder/svp-gitops 215 "$head_a" \
+    >"$work/guard.out" 2>&1 || rc=$?
+  return "$rc"
+}
+checks_pass='[{"name": "gitops-ok", "bucket": "pass", "link": "https://example.invalid/gitops-ok"},
+  {"name": "pr-title", "bucket": "pass", "link": "https://example.invalid/pr-title"}]'
+echo "$checks_pass" >"$work/gh/checks.json"
+auto_line=$(gh_line pr merge 215 --repo anhnvcoder/svp-gitops --auto --squash --match-head-commit "$head_a")
+direct_line=$(gh_line pr merge 215 --repo anhnvcoder/svp-gitops --squash --match-head-commit "$head_a")
+merge_calls() { grep -c '^pr merge ' "$work/gh.log" || true; }
+
+check "promote_merge: auto-merge fires while waiting" merging 1000 1000 "OPEN $head_a BLOCKED" "OPEN $head_a CLEAN" \
+  "MERGED $head_a UNKNOWN"
+same "promote_merge: turns on auto-merge (squash, at the head) first" "$auto_line" "$(head -n 1 "$work/gh.log")"
+same "promote_merge: auto-merge fired, no second merge" 1 "$(merge_calls)"
+same "promote_merge: reads the pull request and its required checks" \
+  "$(gh_line pr view 215 --repo anhnvcoder/svp-gitops --json state,headRefOid,mergeStateStatus)
+$(gh_line pr checks 215 --repo anhnvcoder/svp-gitops --required --json name,bucket,link)" \
+  "$(sed -n 2,3p "$work/gh.log")"
+
+check "promote_merge: CLEAN past the wait, merged directly" merging 0 1000 "OPEN $head_a CLEAN"
+same "promote_merge: the direct merge is squash at the head, nothing more" "$auto_line
+$direct_line" "$(grep '^pr merge ' "$work/gh.log")"
+check "promote_merge: the direct merge never bypasses the rules" lacks "$work/gh.log" --admin
+check "promote_merge: the direct merge warns that auto-merge did not fire" has "$work/guard.out" \
+  "::warning::auto-merge of $pr_url did not fire though GitHub reported it mergeable for 0s: merging it directly"
+check "promote_merge: CLEAN only after BLOCKED, merged directly" merging 0 1000 "OPEN $head_a BLOCKED" \
+  "OPEN $head_a CLEAN"
+same "promote_merge: the direct merge after BLOCKED" "$direct_line" "$(grep '^pr merge ' "$work/gh.log" | tail -n 1)"
+
+check "promote_merge: a later run pushed another head" merging 0 1000 "OPEN $head_b CLEAN"
+same "promote_merge: another head, no merge of the old one" 1 "$(merge_calls)"
+check "promote_merge: another head, says the later run merges" has "$work/guard.out" \
+  "$pr_url now holds ${head_b:0:12}, pushed by a later run, not ${head_a:0:12}: that run merges it"
+
+if merging 0 1000 "OPEN $head_a BLOCKED" "CLOSED $head_a UNKNOWN"; then
+  fail "promote_merge: a closed pull request: refused (passed: $(cat "$work/guard.out"))"
+else
+  same "promote_merge: a closed pull request: refused, saying why" \
+    "FAIL  $pr_url was closed without merging: nothing promoted" "$(tail -n 1 "$work/guard.out")"
+fi
+
+cat >"$work/gh/checks.json" <<'EOF'
+[{"name": "gitops-ok", "bucket": "fail", "link": "https://example.invalid/gitops-ok"},
+ {"name": "pr-title", "bucket": "pass", "link": "https://example.invalid/pr-title"}]
+EOF
+if merging 0 1000 "OPEN $head_a BLOCKED"; then
+  fail "promote_merge: a failing required check: refused (passed: $(cat "$work/guard.out"))"
+else
+  same "promote_merge: a failing required check: refused, naming it" \
+    "FAIL  required check gitops-ok (https://example.invalid/gitops-ok) failed on $pr_url: not merged" \
+    "$(tail -n 1 "$work/guard.out")"
+fi
+same "promote_merge: a failing required check, no direct merge" 1 "$(merge_calls)"
+echo "$checks_pass" >"$work/gh/checks.json"
+
+echo 'GraphQL: Repository rule violations found (mergePullRequest)' >"$work/gh/merge-error"
+if merging 0 1000 "OPEN $head_a CLEAN"; then
+  fail "promote_merge: the direct merge refused: refused (passed: $(cat "$work/guard.out"))"
+else
+  same "promote_merge: the direct merge refused: refused, with gh's error" \
+    "FAIL  GitHub refused to merge $pr_url: GraphQL: Repository rule violations found (mergePullRequest)" \
+    "$(tail -n 1 "$work/guard.out")"
+fi
+rm "$work/gh/merge-error"
+
+if merging 1000 0 "OPEN $head_a BLOCKED"; then
+  fail "promote_merge: past the time limit: refused (passed: $(cat "$work/guard.out"))"
+else
+  same "promote_merge: past the time limit: refused, saying the last state" \
+    "FAIL  $pr_url not merged within 0s (state OPEN, merge state BLOCKED): read the pull request" \
+    "$(tail -n 1 "$work/guard.out")"
+fi
+
+check "promote_merge: gh fails to read, then answers merged" merging 1000 1000 error "MERGED $head_a UNKNOWN"
+check "promote_merge: a failed read is said and retried" has "$work/guard.out" "read $pr_url: no answer, trying again"
+if merging 1000 0 error; then
+  fail "promote_merge: gh never answers: refused (passed: $(cat "$work/guard.out"))"
+else
+  same "promote_merge: gh never answers: refused at the time limit" \
+    "FAIL  $pr_url not merged within 0s (state unread, merge state unread): read the pull request" \
+    "$(tail -n 1 "$work/guard.out")"
+fi
 
 # --- rescan.sh list on the clone, as make gitops-clone leaves it.
 # list NAME WANT_RC [--source NAME] [VALUES_REF]: rescan.sh list on a machine, stdout in list.out, stderr in list.err.
