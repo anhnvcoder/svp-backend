@@ -78,8 +78,8 @@ flowchart LR
     merge["merge<br/>index đa kiến trúc"]
     sign["sign<br/>cosign keyless (bundle),<br/>attestation vuln, SBOM,<br/>actions/attest provenance"]
     ecr["ecr-copy<br/>role OIDC release, chép index<br/>và referrer sang ECR stg, verify,<br/>artifact ecr-image"]
-    promote["promote (environment promote)<br/>đọc ecr-*, token App 1 giờ,<br/>PR bot/promote-stg ở svp-gitops,<br/>bật auto-merge"]
-    review["check.yml của svp-gitops<br/>gitops-ok xanh, tự merge"]
+    promote["promote (environment promote)<br/>đọc ecr-*, token App 1 giờ,<br/>PR bot/promote-stg ở svp-gitops,<br/>chờ PR merge"]
+    review["check.yml của svp-gitops<br/>gitops-ok xanh, PR merge"]
     argo["Argo CD của stg poll svp-gitops,<br/>sync; Kyverno kiểm chữ ký,<br/>vuln, provenance trước khi tạo pod"]
     push --> plan --> build --> merge --> sign --> ecr --> promote --> review --> argo
 ```
@@ -99,10 +99,18 @@ flowchart LR
 - `promote` là bước shell trong `images.yml` ([ADR-0037](adr/0037-mainpath-standard-tools.md) §6): clone `svp-gitops` ẩn danh, nhánh
   `bot/promote-stg` một commit của bot App trên `main` (giữ file mà PR bot đang mở đã đổi), `yq -i` (`YQ_IMAGE` ghim) khối `image` của
   file mỗi service vừa ký ở lượt này và `envs/stg/charts.yaml`, push `--force-with-lease`, `gh pr create`/`edit`,
-  `gh pr merge --auto --squash --match-head-commit`. Chỉ ghi file của service do repo này build, và tạo file của service mới (xem dưới); web do job `promote` của
+  rồi `promote_merge` chờ PR merge (dưới). Chỉ ghi file của service do repo này build, và tạo file của service mới (xem dưới);
+  web do job `promote` của
   `svp-frontend` ghi ([ADR-0033](adr/0033-svp-web-repo.md) §4). Thứ tự giữ bằng nhóm `concurrency` không huỷ của build; guard
   `promote_not_behind` (`deploy/ci/common.sh`, thử ở `promote-test.sh`) từ chối lượt có commit cũ hơn `revision` mà stg đang ghim
   (chạy lại, dispatch commit cũ).
+- `promote_merge` (`deploy/ci/common.sh`, thử ở `promote-test.sh`) bật auto-merge (`gh pr merge --auto --squash
+  --match-head-commit`) rồi đọc PR theo chu kỳ tới khi merge. Auto-merge là đường chính. GitHub có lúc không kích auto-merge dù PR
+  đã merge được, nên khi PR báo `mergeStateStatus` `CLEAN` liên tục quá hạn chờ mà chưa merge, job merge trực tiếp bằng token App
+  (`--squash --match-head-commit`, theo ruleset, không `--admin`) và ghi `::warning::`. Head đổi vì một lượt mới đã push thì job
+  xanh, lượt mới giữ việc merge. Check bắt buộc đỏ, PR bị đóng, GitHub từ chối merge hay quá hạn tổng thì job đỏ, nêu check hay lỗi
+  của `gh`; `gh` lỗi tạm khi đọc thì thử lại ở vòng sau. Chu kỳ đọc, hạn chờ và hạn tổng là giá trị mặc định trong hàm;
+  `timeout-minutes` của job `promote` lớn hơn hạn tổng.
 - Cùng lượt, job `contract` phát hành hợp đồng REST của gateway (`services/gateway/openapi.yaml`) thành OCI artifact
   `ghcr.io/anhnvcoder/svp-backend/api/gateway:<info.version>` ký keyless; version đã phát hành với đúng file đó thì bỏ qua,
   khác nội dung thì đỏ, không ghi đè ([ADR-0033](adr/0033-svp-web-repo.md) §1).
@@ -114,7 +122,8 @@ flowchart LR
   PR `bot/promote-stg` đó không chờ bản checker mới: `values-check.sh` lấy danh sách service từ bảng nguồn ở commit mà
   `envs/<env>/charts.yaml` ghim (`release_sources`), không từ `deploy/docker-bake.json` của bản checker đang ghim, nên file vừa tạo
   là file image của một service. Check kéo ẩn danh mà package GHCR của service mới còn private sau lượt `images.yml` đầu, nên người học
-  bật public cho package ngay sau lượt đó. Rồi chạy lại check của PR promote; auto-merge còn bật nên PR tự merge khi xanh.
+  bật public cho package ngay sau lượt đó. Job `promote` của lượt đó đỏ vì `gitops-ok` đỏ. Rồi chạy lại check của PR promote;
+  auto-merge còn bật nên PR tự merge khi xanh.
   `promote-prd` bỏ qua service mà stg ở `stg_ref` chưa có file (dòng `skip`) và tạo file prd của service đã có. Luồng đầy đủ:
   [`explanation/delivery.md`](explanation/delivery.md#release-mới-và-canary-grpc).
 - Cùng push, `release.yml` chạy release-please ([ADR-0077](adr/0077-versioned-gitops-checker.md)): khi `main` có commit `feat`, `fix`,
@@ -223,7 +232,7 @@ flowchart LR
     own["PR của người học<br/>đổi file chung"]
     check["check.yml: gitops-ok<br/>(gitops-check.sh của repo code<br/>ở bản checker ghim)"]
     m{"merge vào main<br/>của svp-gitops"}
-    bot --> check -->|"auto-merge, không ai duyệt"| m
+    bot --> check -->|"auto-merge (job promote merge<br/>khi nó không kích), không ai duyệt"| m
     prd --> check
     prd -->|"Code Owner duyệt"| m
     own --> check
@@ -299,7 +308,7 @@ chỉ chạy `promote-prd`. "Trên `main`" dưới đây là `github.ref == 'ref
 | `merge` | Ghép hai chân thành index đa kiến trúc (`.github/actions/image-index`) | Như `build` | Như `build` | Có |
 | `sign` | Ký keyless, attestation `vuln` và SBOM bằng `.github/actions/image-sign` (cosign ghim `COSIGN_IMAGE`, guard `deploy/ci/image-guard.sh`; Sigstore bundle, chỉ ghi loại chưa có trên digest nên chạy lại không thêm gì; [ADR-0040](adr/0040-sigstore-bundle-actions-attest.md)), rồi build provenance SLSA v1 bằng `actions/attest` (`attestations: write` chỉ ở job này, digest index, sau `vuln`; Build L2; ADR-0040 thay [ADR-0027](adr/0027-slsa-build-provenance.md)): chỉ khi `builder.id` bằng identity ký của nguồn phát hành của lượt (`deploy/helm/svp-policy/files/sources.json`, kiểm trước khi ký gì); image diễn tập không có | Như `build` | Như `build` | Có |
 | `ecr-copy` | Matrix theo image, `fail-fast: false`; `id-token: write`, role `svp-ci-ecr-release-backend` của account stg (`aws-actions/configure-aws-credentials`, phiên 1 giờ, che account ID); đăng nhập ECR vào `DOCKER_CONFIG` riêng, `deploy/ci/ecr-copy.sh copy` (index, referrer, verify ở ECR), rồi artifact `ecr-<image>` | Như `build` (sau `sign`) | Như `build` | Có |
-| `promote` | Environment `promote`, token App chỉ `svp-gitops` (`contents`, `pull_requests` write); đọc artifact `ecr-*` (chỉ image đã chép, verify ở ECR stg); bước shell dựng lại `bot/promote-stg` của `svp-gitops` bằng `yq` (`envs/stg/images/` của các image đó, `envs/stg/charts.yaml`; guard tổ tiên với `revision` của stg), mở hay cập nhật PR, bật auto-merge | Chế độ `build`, trên `main`, có image hay chart đổi (`promote_charts`) | PR, nhánh khác, không image và không chart nào đổi | Có |
+| `promote` | Environment `promote`, token App chỉ `svp-gitops` (`contents`, `pull_requests` write); đọc artifact `ecr-*` (chỉ image đã chép, verify ở ECR stg); bước shell dựng lại `bot/promote-stg` của `svp-gitops` bằng `yq` (`envs/stg/images/` của các image đó, `envs/stg/charts.yaml`; guard tổ tiên với `revision` của stg), mở hay cập nhật PR, bật auto-merge rồi chờ PR merge (`promote_merge`: merge trực tiếp khi auto-merge không kích; đỏ khi check bắt buộc đỏ, PR đóng hay quá hạn) | Chế độ `build`, trên `main`, có image hay chart đổi (`promote_charts`) | PR, nhánh khác, không image và không chart nào đổi | Có |
 | `promote-prd` | Environment `promote-prd` (người học duyệt trước khi job chạy); `id-token: write`, role `svp-ci-ecr-promote` của account prd: chép, verify sang ECR prd mọi image của `envs/stg/images/` ở `stg_ref`, một image lỗi thì dừng; token App (`contents`, `pull_requests` write); bước shell chép giá trị `image` của mọi file và ba khoá `charts.yaml` của `envs/stg/` ở `stg_ref` vào `envs/prd/` trên `bot/promote-prd`, PR không auto-merge | Dispatch `promote_prd=true` trên `main` (kèm `services`, `rescan`, `values_ref`, `drill`, `digest`, `image`, `env` thì đỏ ở bước đầu) | Mọi lượt khác | Có |
 | `rescan` | Environment `ecr-rescan`; `make gitops-clone`, quét lại mọi digest phát hành của nguồn `backend` trong `envs/*/images/` của `svp-gitops` (bản của nguồn khác bỏ qua), thay attestation `vuln` (digest định dạng cũ `--replace`; bundle: attest rồi gỡ `vuln` cũ bằng `oras manifest delete`), rồi làm mới bản ở ECR của mọi env ghi digest bằng role `svp-ci-ecr-rescan-backend` của account đó (hai profile `svp-stg`, `svp-prd`); với `digest`, `image`, `env` chỉ quét lại một bản đó (`rescan.sh run-digest`) | Chế độ `rescan`, trên `main` | Mọi chế độ khác | Có |
 | `contract` | `deploy/ci/contract.sh publish`: đẩy `info.version` của spec gateway thành OCI artifact `ghcr.io/anhnvcoder/svp-backend/api/gateway:<version>` bằng ORAS (`ORAS_IMAGE`), ký keyless digest đó; tag có cùng file thì bỏ qua (thiếu chữ ký thì ký bù), khác thì đỏ; `packages: write`, `id-token: write` | Chế độ `build`, trên `main` (push, dispatch không `rescan`, `drill`, `promote_prd`) | PR, nhánh khác, chế độ khác | Có |

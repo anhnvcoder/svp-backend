@@ -53,8 +53,10 @@ của account env, nơi CI đã chép image cùng chữ ký và attestation ([ph
 - **Promote** (ADR-0015 §9, [ADR-0025](../adr/0025-gitops-config-repo.md) §2, §6): job `promote` dựng lại nhánh `bot/promote-stg` từ
   `main` của repo `svp-gitops` bằng token GitHub App, ghi `repository`, `tag`, `digest` của mọi service đã ký mà stg chưa chạy (không
   bao giờ ghi lùi) vào `envs/stg/images/<svc>.yaml` (tạo file khi service là
-  [release mới](#release-mới-và-canary-grpc)) cùng commit chart vào `envs/stg/charts.yaml`, mở hay cập nhật một PR cuộn và bật
-  auto-merge; PR tự merge khi `gitops-ok` xanh; Argo CD poll thấy commit, sync, gateway đi
+  [release mới](#release-mới-và-canary-grpc)) cùng commit chart vào `envs/stg/charts.yaml`, mở hay cập nhật một PR cuộn, bật
+  auto-merge rồi chờ PR merge khi `gitops-ok` xanh. Auto-merge là đường chính; khi GitHub không kích nó dù PR đã merge được một
+  lúc, job merge trực tiếp theo ruleset (không `--admin`); check bắt buộc đỏ, PR đóng hay quá hạn chờ thì job đỏ
+  ([`ci-cd.md`](../ci-cd.md#12-push-hay-merge-vào-main)). Argo CD poll thấy commit, sync, gateway đi
   [canary](deployment.md#kubernetes-cục-bộ-k3d). Rollback stg là PR revert trong `svp-gitops`.
 - **Admission** (ADR-0015 §8): Kyverno (admission controller + reports controller; version ghim ở
   `argocd/apps/components.json` của `svp-gitops`; admission controller một replica ở k3d, ba replica có PDB và trải zone
@@ -178,7 +180,7 @@ sequenceDiagram
     M->>S: job ecr-copy (role release): chép index và referrer
     M->>S: verify chữ ký, vuln, provenance, SBOM ở ECR
     M->>M: artifact ecr-image chỉ khi verify đạt
-    M->>O: job promote đọc ecr-*: PR bot/promote-stg, auto-merge
+    M->>O: job promote đọc ecr-*: PR bot/promote-stg, merge khi gitops-ok xanh
     K->>S: pod stg: xác minh, kéo theo digest
     R->>M: dispatch promote_prd với stg_ref, duyệt environment promote-prd
     M->>P: job promote-prd (role promote): chép, verify mọi image của envs/stg/images/
@@ -282,7 +284,7 @@ flowchart LR
         argo["argocd/: AppProject,<br/>bootstrap, app-of-apps"]
     end
     cluster["cluster stg<br/>(Argo CD)"]
-    img -->|"PR bot/promote-stg, auto-merge"| stg
+    img -->|"PR bot/promote-stg, merge khi gitops-ok xanh"| stg
     img -->|"dispatch promote_prd, stg_ref:<br/>PR bot/promote-prd, duyệt environment rồi Code Owner duyệt"| prd
     ver -.->|"đọc main"| cfg
     env -.-> img

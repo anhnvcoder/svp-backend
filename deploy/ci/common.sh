@@ -343,6 +343,58 @@ promote_open_pr() {
     '[.[] | select(.isCrossRepository == false and .author.login == $author)][0].number // empty' <<<"$list"
 }
 
+# promote_merge REPO PR HEAD: turns on auto-merge (squash) of PR of REPO at HEAD and waits until it merges. Auto-merge
+# sometimes does not fire on a mergeable PR: once GitHub has reported it CLEAN for a while, merges it directly at HEAD,
+# within the rules (never --admin). Done when a later run pushed another head (that run merges); fails on a closed PR, a
+# failing required check, a refused merge or the time limit. SVP_PROMOTE_POLL, _CLEAN, _LIMIT (seconds): tests only.
+promote_merge() {
+  local repo=$1 pr=$2 head=$3 poll=${SVP_PROMOTE_POLL:-30} grace=${SVP_PROMOTE_CLEAN:-120}
+  local limit=${SVP_PROMOTE_LIMIT:-1200} url="https://github.com/$1/pull/$2" start=$SECONDS clean='' line checks
+  local failed out state=unread oid merge=unread
+  gh pr merge "$pr" --repo "$repo" --auto --squash --match-head-commit "$head" || fail "turn on auto-merge of $url"
+  while :; do
+    # Read errors are retried until the time limit: GitHub answering 502 once must not fail a promote.
+    if line=$(gh pr view "$pr" --repo "$repo" --json state,headRefOid,mergeStateStatus) &&
+      line=$(jq -er '[.state, .headRefOid, .mergeStateStatus] | join(" ")' <<<"$line" 2>/dev/null); then
+      read -r state oid merge <<<"$line"
+      case $state in
+      MERGED) echo "$url merged" && return 0 ;;
+      CLOSED) fail "$url was closed without merging: nothing promoted" ;;
+      esac
+      if [ "$oid" != "$head" ]; then
+        echo "$url now holds ${oid:0:12}, pushed by a later run, not ${head:0:12}: that run merges it"
+        return 0
+      fi
+      # gh exits non-zero while checks are pending or failing; only an answer that is no list counts as unread.
+      checks=$(gh pr checks "$pr" --repo "$repo" --required --json name,bucket,link) || true
+      if failed=$(jq -er 'if type == "array" then [.[] | select(.bucket == "fail" or .bucket == "cancel")
+        | "\(.name) (\(.link))"] | join(", ") else error("no list") end' <<<"$checks" 2>/dev/null); then
+        [ -z "$failed" ] || fail "required check $failed failed on $url: not merged"
+      else
+        echo "read the required checks of $url: no answer, trying again" >&2
+      fi
+      if [ "$merge" != CLEAN ]; then
+        clean=''
+      elif [ -z "$clean" ]; then
+        clean=$SECONDS
+      fi
+      if [ -n "$clean" ] && [ $((SECONDS - clean)) -ge "$grace" ]; then
+        echo "::warning::auto-merge of $url did not fire though GitHub reported it mergeable for ${grace}s:" \
+          "merging it directly"
+        out=$(gh pr merge "$pr" --repo "$repo" --squash --match-head-commit "$head" 2>&1) ||
+          fail "GitHub refused to merge $url: $out"
+        echo "$url merged directly"
+        return 0
+      fi
+    else
+      echo "read $url: no answer, trying again" >&2
+    fi
+    [ $((SECONDS - start)) -lt "$limit" ] ||
+      fail "$url not merged within ${limit}s (state $state, merge state $merge): read the pull request"
+    sleep "$poll"
+  done
+}
+
 # promote_image_row SERVICE REPOSITORY TAG DIGEST: prints Markdown table row for promote PR with links and short digest.
 promote_image_row() {
   [[ $2 =~ ^ghcr\.io/([^/]+)/([^/]+)/([^/]+)$ ]] || fail "image '$2' of $1 is no ghcr.io/<owner>/<repo>/<name>"

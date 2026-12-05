@@ -303,7 +303,7 @@ jobs:
           retention-days: 7
 
   promote:
-    # Promotes images copied to ECR stg and verified there, and charts, to svp-gitops stg; auto-merges on gitops-ok.
+    # Promotes images copied to ECR stg and verified there, and charts, to svp-gitops stg; merges on gitops-ok.
     # Runs even if some images failed sign or ecr-copy (promotes the ecr-* it finds); promote_not_behind guards order.
     # App token scoped to svp-gitops only; no id-token or packages permissions.
     needs: [plan, ecr-copy]
@@ -312,7 +312,8 @@ jobs:
       && (needs.plan.outputs.has_images == 'true' || needs.plan.outputs.promote_charts == 'true')
       && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # promote_merge waits up to 20 minutes for the pull request to merge.
+    timeout-minutes: 30
     environment: promote
     permissions:
       contents: read
@@ -336,7 +337,7 @@ jobs:
           repositories: svp-gitops
           permission-contents: write
           permission-pull-requests: write
-      - name: Rebuild bot/promote-stg in svp-gitops, open or update its pull request, turn on auto-merge
+      - name: Rebuild bot/promote-stg in svp-gitops, open or update its pull request, merge it
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RUN_COMMIT: ${{ github.sha }}
@@ -465,7 +466,7 @@ jobs:
             now=$(gh pr create --repo "$repo" --base main --head "$branch" --title "$title" --body "$body")
             now=${now##*/}
           fi
-          gh pr merge "$now" --repo "$repo" --auto --squash --match-head-commit "$(git rev-parse HEAD)"
+          promote_merge "$repo" "$now" "$(git rev-parse HEAD)"
 
   promote-prd:
     # Promotes stg commit (stg_ref) to prd in svp-gitops, no auto-merge; a reviewer of environment promote-prd approves
