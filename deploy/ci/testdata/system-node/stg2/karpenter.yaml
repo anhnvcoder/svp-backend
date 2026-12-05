@@ -1,4 +1,4 @@
-# Karpenter controller as the session that left the GuardDuty agent Pending ran it: requests = limits = 1 CPU.
+# Karpenter controller with requests = limits = 1 CPU: a system node then has no room left for the GuardDuty agent.
 ---
 apiVersion: apps/v1
 kind: Deployment

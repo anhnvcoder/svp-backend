@@ -51,7 +51,8 @@ case "$1 $2" in
   cat "$FAKE_GH_DIR/statuses/${commit%%/*}.json"
   ;;
 # pr view: the next line of views (the last again once none is left; a line "error" fails, as a host that does not
-# answer); pr checks: checks.json; pr merge without --auto: fails saying the text of merge-error when that file exists.
+# answer); pr checks: checks.json, but once exit 1 with no stdout when checks-unreported exists (no required check has
+# reported yet); pr merge without --auto: fails saying the text of merge-error when that file exists.
 "pr view")
   n=$(($(cat "$FAKE_GH_DIR/views.n" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$FAKE_GH_DIR/views.n"
@@ -60,7 +61,14 @@ case "$1 $2" in
   [ "$line" != error ] || exit 1
   echo "$line"
   ;;
-"pr checks") cat "$FAKE_GH_DIR/checks.json" ;;
+"pr checks")
+  if [ -f "$FAKE_GH_DIR/checks-unreported" ]; then
+    rm "$FAKE_GH_DIR/checks-unreported"
+    echo "no required checks reported on the branch" >&2
+    exit 1
+  fi
+  cat "$FAKE_GH_DIR/checks.json"
+  ;;
 "pr merge")
   if [ -f "$FAKE_GH_DIR/merge-error" ] && [[ " $* " != *" --auto "* ]]; then
     cat "$FAKE_GH_DIR/merge-error" >&2
@@ -349,6 +357,14 @@ check "promote_merge: the direct merge warns that auto-merge did not fire" has "
 check "promote_merge: CLEAN only after BLOCKED, merged directly" merging 0 1000 "OPEN $head_a BLOCKED" \
   "OPEN $head_a CLEAN"
 same "promote_merge: the direct merge after BLOCKED" "$direct_line" "$(grep '^pr merge ' "$work/gh.log" | tail -n 1)"
+
+: >"$work/gh/checks-unreported"
+check "promote_merge: no list of required checks at first, then passing ones" merging 1000 1000 \
+  "OPEN $head_a BLOCKED" "OPEN $head_a BLOCKED" "MERGED $head_a UNKNOWN"
+check "promote_merge: no list of checks is said and asked again" has "$work/guard.out" \
+  "read the required checks of $pr_url: no answer, trying again"
+same "promote_merge: no list of checks, asked again at the next read" 2 "$(grep -c '^pr checks ' "$work/gh.log")"
+same "promote_merge: no list of checks, no direct merge" 1 "$(merge_calls)"
 
 check "promote_merge: a later run pushed another head" merging 0 1000 "OPEN $head_b CLEAN"
 same "promote_merge: another head, no merge of the old one" 1 "$(merge_calls)"

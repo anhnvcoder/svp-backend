@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Cases of deploy/ci/system-node-check.sh on small renders written here and in stg2/ (the session whose GuardDuty agent
-# stayed Pending), against table.json or the add-on table of the repository. Needs bash, jq and helm; no cluster.
+# Cases of deploy/ci/system-node-check.sh on small renders written here and in stg2/ (Karpenter requesting its limit,
+# which leaves the agent no room), against table.json or the add-on table of the repository. Needs bash, jq and helm;
+# no cluster.
 # Usage, from anywhere: deploy/ci/testdata/system-node/system-node-check-test.sh
 set -euo pipefail
 
@@ -56,7 +57,7 @@ deployment() {
   printf '              cpu: %s\n              memory: %s\n' "$cpu" "$mem"
 }
 
-# --- the session: Karpenter at 1 CPU leaves no room for the agent on a stg system node; at 250m it fits.
+# --- stg2/: Karpenter requesting its limit of 1 CPU leaves no room for the agent on a stg system node; at 250m it fits.
 expect "stg2: Karpenter requesting 1 CPU is over allocatable" 1 \
   "FAIL  system node of stg on eks" "CPU 1990m of 1930m" "on one of 2 m7g.large nodes" \
   "the five pods that request the most CPU on it:" "karpenter/Deployment/karpenter 1000m" \
@@ -133,6 +134,12 @@ expect "priority: a pod without a class gets the global default's" 0 "CPU 300m o
 deployment mystery mystery 1 100m 1Mi >"$work/prio/mystery.yaml"
 expect "priority: a class nobody defines fails" 1 "PriorityClass mystery is neither built in, rendered nor in" \
   -- --table "$table" stg "$work/prio/mystery.yaml"
+
+# --- Karpenter: one replica on each system node, whatever its priority and however many replicas it has.
+mkdir -p "$work/karpenter"
+deployment karpenter "" 3 100m 1Mi >"$work/karpenter/karpenter.yaml"
+expect "karpenter: one replica per node, at any priority and number of replicas" 0 "CPU 300m of 1000m, memory 121Mi" \
+  -- --table "$table" stg "$work/karpenter/karpenter.yaml"
 
 # --- init containers: an init container runs alone (the most of it and the others); a native sidecar runs beside
 # the containers and beside the init containers after it.

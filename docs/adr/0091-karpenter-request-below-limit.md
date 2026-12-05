@@ -6,12 +6,13 @@
 
 ## Bối cảnh và vấn đề
 
-- Ở cả hai buổi stg trên EKS, agent GuardDuty Runtime Monitoring (DaemonSet của add-on `aws-guardduty-agent`) thiếu 2/6 pod: hai pod
-  `Pending` trên hai node `system` (`m7g.large`, allocatable 1930m CPU), coverage `UNHEALTHY` (`Insufficient cpu`). Hai node đó không có
-  Runtime Monitoring.
-- Buổi thứ hai đã có PriorityClass `aws-guardduty-agent.priorityclass-high` (100000000, `PreemptLowerPriority`) mà vẫn `Preemption is not
-  helpful`: hai node đã có request 1920m và 1930m; pod `system-node-critical`, `system-cluster-critical` (priority cao hơn agent, không đẩy
-  ra được) chiếm ~1790m mỗi node, pod priority thấp hơn chỉ giữ 130–150m, không đủ 200m của agent.
+- Ở cả hai buổi stg trên EKS, agent GuardDuty Runtime Monitoring (DaemonSet của add-on `aws-guardduty-agent`) chỉ sẵn sàng 4/6 pod,
+  coverage `UNHEALTHY` (`Insufficient cpu`): hai node không có Runtime Monitoring. Nhật ký buổi đầu chỉ ghi "node Karpenter đầy CPU",
+  không nêu node group.
+- Buổi thứ hai chẩn đoán: hai pod `Pending` ghim hai node `system` (`m7g.large`, allocatable 1930m CPU). Đã có PriorityClass
+  `aws-guardduty-agent.priorityclass-high` (100000000, `PreemptLowerPriority`) mà vẫn `Preemption is not helpful`: hai node có request
+  1920m và 1930m; pod `system-node-critical`, `system-cluster-critical` (priority cao hơn agent, không đẩy ra được) chiếm ~1790m mỗi
+  node, pod priority thấp hơn chỉ giữ 130–150m, không đủ 200m của agent.
 - Trong 1790m đó, Karpenter controller request 1 CPU mỗi replica (requests = limits như lệnh cài của install guide,
   [0056](0056-eks-platform-ha.md) §1), mỗi node `system` một replica. Đo bằng `kubectl top` lúc chạy tải k6: leader 22m CPU,
   155Mi; standby 1m, 32Mi. Chỉ leader làm việc (leader election), nên ~1 CPU mỗi node được giữ mà không dùng.
@@ -88,7 +89,8 @@ Chọn hướng 1: đạt cả bốn yếu tố, giá là lệch một khuyến 
 
 - `svp-gitops`: `base/karpenter.yaml` (`controller.resources`, mục 1–2), `docs/components.md` mục Karpenter.
 - Repo này: `deploy/ci/system-node-check.sh`, `deploy/ci/system-node.json` (**Bảng add-on**), `deploy/ci/gitops-check.sh` (gọi phép
-  kiểm), test `deploy/ci/testdata/system-node/`, `docs/reference/ci.md` (mục 4).
+  kiểm), test `deploy/ci/testdata/system-node/`, `docs/reference/ci.md` (mục `gitops-check.sh`, `values-check.sh` và policy Kyverno,
+  phần "Bước 4, node `system`").
 - `svp-infra`: `docs/handbook/10-eks.md` (nhóm `system`, priority của agent), `docs/runbooks/eks-upgrade.md` (sửa **Bảng add-on**),
   `docs/runbooks/session-stg-check-platform.md` (đo request node `system`).
 
